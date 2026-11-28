@@ -6,7 +6,7 @@ import { cn } from "cn"
 import { Progress as ProgressPrimitive } from "radix-ui"
 
 const progressIndicatorVariants = cva(
-  "h-full w-full flex-1 border-r-2 border-border transition-all",
+  "h-full w-full flex-1 border-r-2 border-border transition-all max-lg:border-r",
   {
     variants: {
       variant: {
@@ -42,7 +42,7 @@ function Progress({
       data-variant={variant}
       className={cn(
         "relative w-full overflow-hidden rounded-full",
-        thin ? "h-1 bg-muted" : "h-3 border-2 border-border bg-background",
+        thin ? "h-1 bg-muted" : "h-3 border-2 border-border bg-background max-lg:h-2.5 max-lg:border",
         className
       )}
       value={value}

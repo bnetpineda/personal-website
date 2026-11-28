@@ -7,7 +7,7 @@ import { getConnections, getFx, getPortfolioSnapshots, getSnapshots } from "@/li
 import { allocation, computeNetWorth, fxToPhp, isSmallHolding, knownCost, type FxTable } from "@/lib/finance/calc";
 import { ASSET_CLASSES, ASSET_CLASS_META, type AssetClass } from "@/lib/finance/constants";
 import { connectionStatus, PROVIDER_META, type ConnectionView, type SyncProvider } from "@/lib/finance/connections/meta";
-import { addDays, dayLabel, dayRangeLabel, timeAgo, todayManila } from "@/lib/finance/dates";
+import { addDays, dayLabel, dayRangeLabel, shortDayLabel, timeAgo, todayManila } from "@/lib/finance/dates";
 import { getBinanceHoldingCosts, getInvestmentFlows } from "@/lib/finance/imports/dal";
 import { binanceHoldingRows, type HoldingCost } from "@/lib/finance/imports/holding-costs";
 import { RANGES, accountTotals, changeSince, moverRows, profitLossCoverage, snapshotDay, topMovers, withCurrent, type PortfolioPoint } from "@/lib/finance/performance";
@@ -17,11 +17,15 @@ import { PortfolioSections } from "../../_components/admin-nav";
 import { AllocationChart } from "../../_components/charts";
 import { ConnectedValuationNotice } from "../../_components/connected-accounts";
 import { SyncConnectionsButton } from "../../_components/connection-controls";
-import { ConnectionStatus, HoldingsTable } from "../../_components/holdings-table";
+import { spanWords } from "../../_components/chart-span";
+import { ConnectionStatus, HoldingsList, HoldingsTable, positionWorth } from "../../_components/holdings-table";
 import { FilterLinks } from "../../_components/filter-links";
 import { NetWorthHistory } from "../../_components/net-worth-history";
 import { PortfolioAccounts, type PortfolioAccount } from "../../_components/portfolio-accounts";
-import { EmptyState, MissingFxAlert, Money, PageHeader, Panel, Pct, StatCards } from "../../_components/ui";
+import { recentWindow, splitSmall } from "../../_components/portfolio-format";
+import { PhoneHeadline } from "../../_components/portfolio-summary";
+import { MetaList } from "@/components/ui/meta-list";
+import { EmptyState, MissingFxAlert, Money, NoFigure, PageHeader, Panel, Pct, StatCards } from "../../_components/ui";
 import { logError } from "@/lib/log";
 
 export const metadata: Metadata = {
@@ -48,7 +52,7 @@ function costNote(connection: ConnectionView, fx: FxTable, costs: readonly Holdi
     const estimated = coins.filter((p) => costs.some((c) => c.symbol === p.symbol && c.pnlEstimate)).length;
     return estimated < coins.length
       ? { text: `P/L is estimated from imported Spot buys for ${estimated} of ${coins.length} coins.`, href: "/admin/history", link: "Import Spot costs" }
-      : { text: "P/L is estimated from your imported Spot buys; tap a coin below for how.", href: "/admin/history?provider=binance", link: "Purchase history" };
+      : { text: "P/L is estimated from your imported Spot buys; tap a coin under Holdings for how.", href: "/admin/history?provider=binance", link: "Purchase history" };
   }
   const missing = positions.filter((p) => p.assetClass !== "cash" && knownCost(p) == null).length;
   if (connection.provider === "hyperliquid") {
@@ -60,6 +64,11 @@ function costNote(connection: ConnectionView, fx: FxTable, costs: readonly Holdi
   if (!missing) return null;
   const text = missing === 1 ? "1 holding has no cost basis in the IBKR report, so it is left out of P/L." : `${missing} holdings have no cost basis in the IBKR report, so they are left out of P/L.`;
   return { text, href: "/admin/connections", link: "Check the report" };
+}
+
+/** "A", "A and B", "A, B and C". */
+function listWords(names: readonly string[]): string {
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
 }
 
 /** Every investment account together: how each one is doing, then everything they hold. */
@@ -120,6 +129,8 @@ export default async function PortfolioPage({ searchParams }: { searchParams: Pr
       name: PROVIDER_META[connection.provider].name,
       kind: holds(connection, fx),
       color: ACCOUNT_COLOR[connection.provider],
+      state: connectionStatus(connection, now).label,
+      canSync: connection.enabled && !connection.syncing,
       status: !connection.enabled
         ? "Sync paused"
         : connection.provider === "ibkr"
@@ -163,20 +174,59 @@ export default async function PortfolioPage({ searchParams }: { searchParams: Pr
   const unpricedFlows = changes.reduce((sum, c) => sum + c.unpriced, 0);
   const windows = new Set(changes.map((a) => `${a.from}|${a.to}`));
   const periodHint = changes.length < tracked.length ? "Some accounts have no history to compare yet" : windows.size > 1
-    ? `Sum of the ${changes.length} account cards below, each over its own latest 30 days` : changes.length ? dayRangeLabel(changes[0].from, changes[0].to) : "History starts today";
+    ? `Sum of the ${changes.length} accounts below, each over its own latest 30 days` : changes.length ? dayRangeLabel(changes[0].from, changes[0].to) : "History starts today";
+  // The return stands as a recent figure only while some account's window ends within the last week (decision 10 of
+  // .mobile-ux/R5-SPEC.md): a few days that ended weeks ago (accounts that stopped syncing) is "Not enough recent data",
+  // at every width, not a figure labelled "30 days". The days it covers are named as they are (decision 15 of R4):
+  // "30 days" only when that's about the window and it ends today, else "since Sep 2".
+  const recent = recentWindow(changes, today, { accounts: tracked.length });
+  const latestReturnDay = changes.map((c) => c.to).sort().at(-1);
+  const returnSpan = recent ? spanWords(recent.from, recent.to, today, { days: 30, words: "30 days" }) : "30 days";
+  const returnPartial = recent != null && (recent.partial || unpricedFlows > 0);
 
   // Visibility is independent of net-worth inclusion; pausing sync keeps the last positions visible.
   const positions = connections.flatMap((connection) =>
     connection.provider === "binance" ? binanceHoldingRows(connection.snapshot?.positions ?? []) : (connection.snapshot?.positions ?? [])
   );
   const all = computeNetWorth([], [], fx, connections.flatMap((c) => c.snapshot?.positions ?? []));
-  const visible = positions.filter((p) => showSmall || !isSmallHolding(p.marketValue, p.currency, fx));
-  const smallCount = positions.length - visible.length;
+  // One small-amount rule at every width (portfolio-format.ts): two or more holdings worth under ₱50 fold away.
+  const smallOnes = splitSmall(positions, (p) => positionWorth(p, fx), "PHP").small;
+  const visible = positions.filter((p) => showSmall || !smallOnes.includes(p));
+  const smallCount = showSmall ? 0 : smallOnes.length;
   const countClass = (c: AssetClass) => visible.filter((p) => p.assetClass === c).length;
   const classes = ASSET_CLASSES.filter((c) => countClass(c) > 0);
   const alloc = allocation(all.byClass);
   const notInNetWorth = connections.filter((c) => c.snapshot && !c.includeInNetWorth).map((c) => PROVIDER_META[c.provider].name);
+  const netWorthPoints = netWorthHistory.map((s) => ({ date: s.snapshotDate, netWorth: s.netWorthPhp, byClass: s.byClass }));
   const needsLook = connections.filter((c) => c.snapshot && connectionStatus(c, now).attention).map((c) => PROVIDER_META[c.provider].name);
+
+  // The headline figures' words and small print, for a desktop's tiles and a phone's headline (each gets its own copy).
+  // Phones write estimates in whole pesos, so the phone's small print carries the exact figures; and they keep one
+  // hedge on the hero, its "≈", with "latest known" (which accounts, the exact sum) behind its ⓘ.
+  const valueLabel = needsLook.length > 0 ? "Portfolio value · latest known" : "Portfolio value";
+  // So it can be reconciled with net worth on the Overview.
+  const valueHint = notInNetWorth.length > 0 ? `Net worth leaves out ${listWords(notInNetWorth)}` : currency !== "USD" ? <Money value={valueUsd} currency="USD" /> : undefined;
+  const valueDetail = () => <>
+    {currency !== "USD" && <p>In US dollars: <Money value={valueUsd} currency="USD" />.</p>}
+    {notInNetWorth.length > 0 && <p>{notInNetWorth.join(", ")} {notInNetWorth.length === 1 ? "counts" : "count"} here but not in net worth (your choice, in Accounts → Manage), so this can be more than net worth on the Overview.</p>}
+    {needsLook.length > 0 && <p>{needsLook.join(", ")} {needsLook.length === 1 ? "isn't" : "aren't"} up to date, so {needsLook.length === 1 ? "its" : "their"} last known values are used. Exact sum: <Money value={toPage(valueUsd)} currency={currency} />.</p>}
+  </>;
+  const pnlPct = pnlUsd != null && costUsd > 0 ? pnlUsd / costUsd : null;
+  const pnlDetail = (phone: boolean) => pnlUsd == null ? undefined : <>
+    <p>Today&apos;s value of what you hold against what it cost{phone && <>: <Money value={toPage(pnlUsd)} currency={currency} signed /> on <Money value={toPage(costUsd)} currency={currency} /> of known cost</>}.</p>
+    {missingCosts > 0 && <p>Leaves out {missingCosts} {missingCosts === 1 ? "holding" : "holdings"} worth <Money value={missingCostValue} />, with no known cost.</p>}
+    {estimatedPnl && <p>Crypto costs are estimated from imported purchases (tap a coin under Holdings for how); IBKR reports its own.</p>}
+  </>;
+  const returnDetail = (phone: boolean) => month && recent ? <>
+    <p>{phone ? "Return: what" : "What"} the investments did by themselves: the balance change minus money moved in or out, so the accounts below add up to it.</p>
+    <p>{phone && <><Money value={month.market} currency={currency} signed /> · </>}Balance <Money value={month.change} currency={currency} signed /> · moved in or out <Money value={month.flows} currency={currency} signed /></p>
+    {unpricedFlows > 0 && <p>{unpricedFlows} {unpricedFlows === 1 ? "transfer has" : "transfers have"} no price today and {unpricedFlows === 1 ? "is" : "are"} counted as gains.</p>}
+    <p>{periodHint}</p>
+  </> : month && latestReturnDay ? (
+    <p>{phone ? "Return: no" : "No"} account has a balance saved in the last week (the latest is from {shortDayLabel(latestReturnDay)}), so there&apos;s no recent figure. It comes back once they sync.</p>
+  ) : (
+    <p>{phone ? "Return: it needs" : "It needs"} balances saved on two days; it starts with the next sync.</p>
+  );
 
   const filterHref = (c: AssetClass | null, small = showSmall) => {
     const q = new URLSearchParams();
@@ -188,122 +238,173 @@ export default async function PortfolioPage({ searchParams }: { searchParams: Pr
 
   return (
     <>
+      {/* Below lg Sync moves into the header of the accounts list, so the tabs sit in the same place on every Portfolio view. */}
       <PageHeader title="Portfolio">
-        <SyncConnectionsButton disabled={!connections.some((c) => c.enabled)} />
+        <span className="contents max-lg:hidden">
+          <SyncConnectionsButton disabled={!connections.some((c) => c.enabled)} />
+        </span>
       </PageHeader>
       <PortfolioSections />
 
-      <StatCards
-        items={[
-          {
-            label: "Portfolio value",
-            value: <Money value={toPage(valueUsd)} currency={currency} />,
-            hint: <>
-              {currency !== "USD" && <Money value={valueUsd} currency="USD" />}
-              {/* So it can be reconciled with net worth on the Overview. */}
-              {notInNetWorth.length > 0 && <span className="mt-1 block">Includes {notInNetWorth.join(", ")}, not in net worth (your choice, in Accounts → Manage)</span>}
-              {needsLook.length > 0 && <span className="mt-1 block">{needsLook.join(", ")} not up to date</span>}
-            </>,
-            primary: true,
-          },
-          {
-            label: missingCosts > 0 && pnlUsd != null ? "Partial profit / loss" : estimatedPnl ? "Estimated profit / loss" : "Profit / loss",
-            value: pnlUsd == null ? "—" : <Money value={toPage(pnlUsd)} currency={currency} signed tone />,
-            hint: pnlUsd == null ? "Needs a cost basis" : <>
-              <Pct value={costUsd > 0 ? pnlUsd / costUsd : null} tone /> on <Money value={toPage(costUsd)} currency={currency} /> known cost
-              {missingCosts > 0 && <span className="mt-1 block">Leaves out {missingCosts} {missingCosts === 1 ? "holding" : "holdings"} worth <Money value={missingCostValue} />, with no known cost</span>}
-            </>,
-          },
-          {
-            // What the investments did by themselves: the balance change minus money moved in or out.
-            label: unpricedFlows > 0 ? "Return · 30 days, partial" : "Return · 30 days",
-            value: month ? <Money value={month.market} currency={currency} signed tone /> : "—",
-            hint: month ? <>
-              <Pct value={month.pct} tone /> · transfers left out
-              <span className="mt-1 block">Balance <Money value={month.change} currency={currency} signed /> · moved in or out <Money value={month.flows} currency={currency} signed /></span>
-              {unpricedFlows > 0 && <span className="mt-1 block">{unpricedFlows} {unpricedFlows === 1 ? "transfer has" : "transfers have"} no price today and {unpricedFlows === 1 ? "is" : "are"} counted as gains</span>}
-              <span className="mt-1 block">{periodHint}</span>
-            </> : "History starts today",
-          },
-        ]}
+      {/*
+        Phones: the value is the page's hero; under it one figure qualifies it, profit / loss since bought, with what it
+        leaves out in its meta, and the return demoted to a quiet line under a hairline with its real period named, or
+        "Not enough recent data" when its window ended weeks ago (decision 10 of .mobile-ux/R5-SPEC.md). Out-of-date
+        accounts make the value "≈"; which ones, and the exact sum, are behind the hero's ⓘ.
+      */}
+      <PhoneHeadline
+        name="Portfolio summary"
+        hero={{ label: "Portfolio value", value: <Money value={toPage(valueUsd)} currency={currency} estimate={needsLook.length > 0} />, hint: valueHint, detail: valueDetail() }}
+        figure={{
+          label: "Profit / loss since bought",
+          value: pnlUsd == null ? <NoFigure label="No cost known yet" /> : <Money value={toPage(pnlUsd)} currency={currency} signed tone whole />,
+          hint: pnlUsd == null ? (
+            "No holding has a known cost yet"
+          ) : (
+            <MetaList items={[<Pct key="pct" value={pnlPct} tone />, missingCosts > 0 && "partial", missingCosts > 0 && `${missingCosts} ${missingCosts === 1 ? "holding" : "holdings"} without a cost`]} />
+          ),
+          detail: (
+            <>
+              {pnlDetail(true)}
+              {returnDetail(true)}
+            </>
+          ),
+          footer: (
+            <p className="flex flex-wrap items-baseline justify-between gap-x-3 type-meta">
+              <span className="text-muted-foreground">Return · {returnSpan}</span>
+              {month && recent ? (
+                <MetaList
+                  className="justify-end"
+                  items={[<Money key="market" value={month.market} currency={currency} signed tone whole />, <Pct key="pct" value={month.pct} tone />, returnPartial && "partial"]}
+                />
+              ) : (
+                <span className="text-muted-foreground">Not enough recent data</span>
+              )}
+            </p>
+          ),
+        }}
       />
+      <div className="max-lg:hidden">
+        <StatCards
+          items={[
+            {
+              // Out-of-date accounts make it the latest known value, written like net worth: "≈", the exact sum in its ⓘ.
+              label: valueLabel,
+              value: <Money value={toPage(valueUsd)} currency={currency} estimate={needsLook.length > 0} />,
+              hint: valueHint,
+              detail: valueDetail(),
+              primary: true,
+            },
+            {
+              label: missingCosts > 0 && pnlUsd != null ? "Partial profit / loss" : estimatedPnl ? "Estimated profit / loss" : "Profit / loss",
+              value: pnlUsd == null ? <NoFigure /> : <Money value={toPage(pnlUsd)} currency={currency} signed tone />,
+              hint: pnlUsd == null ? "Needs a cost basis" : <><Pct value={pnlPct} tone /> on <Money value={toPage(costUsd)} currency={currency} /> known cost</>,
+              detail: pnlDetail(false),
+            },
+            {
+              // What the investments did by themselves: the balance change minus money moved in or out. A window that
+              // ended weeks ago isn't "30 days": no figure, and the reason (every width).
+              label: returnPartial ? "Return · 30 days, partial" : "Return · 30 days",
+              value: month && recent ? <Money value={month.market} currency={currency} signed tone /> : <NoFigure />,
+              hint: month && recent ? <><Pct value={month.pct} tone /> · transfers left out</> : month ? "Not enough recent data" : "History starts today",
+              detail: returnDetail(false),
+            },
+          ]}
+        />
+      </div>
 
       <MissingFxAlert currencies={all.missingFx} />
       <ConnectedValuationNotice missingPrices={all.missingPrices} />
 
       {accounts.length === 0 ? (
-        <div className="mb-6">
+        <div className="mb-6 max-lg:mb-4">
           <EmptyState title="No accounts yet">
             <Link href="/admin/connections" className="underline underline-offset-4">Connect Binance, IBKR or Hyperliquid</Link> and their performance shows up here after the first sync.
           </EmptyState>
         </div>
       ) : (
-        <PortfolioAccounts accounts={accounts} currency={currency} today={today} />
+        <PortfolioAccounts accounts={accounts} currency={currency} today={today} action={<SyncConnectionsButton label="Sync all" disabled={!connections.some((c) => c.enabled)} />} />
       )}
 
-      <div className="mb-6">
-        <NetWorthHistory today={today} points={netWorthHistory.map((s) => ({ date: s.snapshotDate, netWorth: s.netWorthPhp, byClass: s.byClass }))} />
+      {/*
+        Phones and tablets: what the accounts hold comes right after them, grouped by asset class (which is also the
+        allocation, so no donut), then net worth over time: titled as the Overview's figure, not this page's, and opening
+        on the Overview's span so the two pages tell the same story. From lg the page keeps its order: the chart, the
+        allocation, then the table with its filters.
+      */}
+      <div className="mb-4 flex flex-col gap-4 lg:hidden">
+        {accounts.length > 0 && <HoldingsList connections={connections} fx={fx} binanceCosts={binanceCosts} classes={alloc} />}
+        <NetWorthHistory today={today} points={netWorthPoints} ranges={["1M", "3M", "1Y", "All"]} defaultRange="1M" description="Everything you own less debts, as on the Overview" />
       </div>
 
-      {alloc.length > 0 && (
+      <div className="max-lg:hidden">
         <div className="mb-6">
-          <Panel title="Allocation">
-            <div className="grid items-center gap-6 sm:grid-cols-2">
-              <AllocationChart slices={alloc} />
-              <ul className="flex flex-col gap-2 text-sm">
-                {alloc.map((a) => (
-                  <li key={a.assetClass} className="flex items-center gap-2">
-                    <Swatch color={ASSET_CLASS_META[a.assetClass].color} />
-                    <span className="flex-1">{ASSET_CLASS_META[a.assetClass].plural}</span>
-                    <span className="font-mono text-xs">
-                      <Money value={a.value} />
-                    </span>
-                    <span className="w-12 text-right font-mono text-xs text-muted-foreground">
-                      <Pct value={a.share} />
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </Panel>
+          <NetWorthHistory today={today} points={netWorthPoints} />
         </div>
-      )}
 
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <FilterLinks
-          label="Filter by asset class"
-          links={[
-            { key: "all", label: `All · ${visible.length}`, href: filterHref(null), active: !filter },
-            ...classes.map((c) => ({ key: c, label: `${ASSET_CLASS_META[c].plural} · ${countClass(c)}`, href: filterHref(c), active: filter === c })),
-          ]}
-        />
-        <div className="flex flex-wrap items-center gap-2">
-          <ConnectionStatus connections={connections} now={now} />
-          {(showSmall || smallCount > 0) && (
-            <Button asChild size="sm" variant={showSmall ? "default" : "outline"}>
-              {/* The label names what the link does, so its state needs no extra announcement. */}
-              <Link href={filterHref(filter, !showSmall)}>{showSmall ? "Hide small" : `Show small · ${smallCount}`}</Link>
-            </Button>
-          )}
+        {alloc.length > 0 && (
+          <div className="mb-6">
+            <Panel title="Allocation">
+              <div className="grid items-center gap-6 sm:grid-cols-2">
+                <AllocationChart slices={alloc} />
+                <ul className="flex flex-col gap-2 text-sm">
+                  {alloc.map((a) => (
+                    <li key={a.assetClass} className="flex items-center gap-2">
+                      <Swatch color={ASSET_CLASS_META[a.assetClass].color} />
+                      <span className="flex-1">{ASSET_CLASS_META[a.assetClass].plural}</span>
+                      <span className="font-mono text-xs">
+                        <Money value={a.value} />
+                      </span>
+                      <span className="w-12 text-right font-mono text-xs text-muted-foreground">
+                        <Pct value={a.share} />
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </Panel>
+          </div>
+        )}
+
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <FilterLinks
+            label="Filter by asset class"
+            links={[
+              { key: "all", label: `All · ${visible.length}`, href: filterHref(null), active: !filter },
+              ...classes.map((c) => ({ key: c, label: `${ASSET_CLASS_META[c].plural} · ${countClass(c)}`, href: filterHref(c), active: filter === c })),
+            ]}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <ConnectionStatus connections={connections} now={now} />
+            {(showSmall || smallCount > 0) && (
+              <Button asChild size="sm" variant={showSmall ? "default" : "outline"}>
+                {/* The label names what the link does, so its state needs no extra announcement. */}
+                <Link href={filterHref(filter, !showSmall)}>{showSmall ? "Hide small" : `Show small · ${smallCount}`}</Link>
+              </Button>
+            )}
+          </div>
         </div>
+
+        {visible.filter((p) => !filter || p.assetClass === filter).length === 0 ? (
+          <EmptyState title={positions.length > 0 ? "No holdings match these filters" : "No holdings yet"}>
+            {positions.length > 0 ? "Show small balances or choose All." : "Connect Binance, IBKR or Hyperliquid and your positions appear here after the first sync."}
+          </EmptyState>
+        ) : (
+          <HoldingsTable connections={connections} fx={fx} filter={filter} showSmall={showSmall} binanceCosts={binanceCosts} />
+        )}
       </div>
 
-      {visible.filter((p) => !filter || p.assetClass === filter).length === 0 ? (
-        <EmptyState title={positions.length > 0 ? "No holdings match these filters" : "No holdings yet"}>
-          {positions.length > 0 ? "Show small balances or choose All." : "Connect Binance, IBKR or Hyperliquid and your positions appear here after the first sync."}
-        </EmptyState>
-      ) : (
-        <HoldingsTable connections={connections} fx={fx} filter={filter} showSmall={showSmall} binanceCosts={binanceCosts} />
-      )}
-
-      {/* Credit for the prices and rates behind these values (CoinGecko's free API asks for it where its prices show). */}
-      <p className="mt-8 font-mono text-xs text-muted-foreground">
+      {/*
+        Credit for the prices and rates behind these values (CoinGecko's free API asks for it where its prices show). On a
+        touchscreen each link's target reaches 44px tall without moving the line.
+      */}
+      <p className="mt-8 font-mono text-xs text-muted-foreground max-lg:mt-0 max-lg:type-meta">
         Crypto prices by{" "}
-        <a className="underline underline-offset-4" href="https://www.coingecko.com/" target="_blank" rel="noopener noreferrer">
+        <a className="relative underline underline-offset-4 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-3" href="https://www.coingecko.com/" target="_blank" rel="noopener noreferrer">
           CoinGecko
         </a>{" "}
         · FX by{" "}
-        <a className="underline underline-offset-4" href="https://frankfurter.dev/" target="_blank" rel="noopener noreferrer">
+        <a className="relative underline underline-offset-4 pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-3" href="https://frankfurter.dev/" target="_blank" rel="noopener noreferrer">
           Frankfurter
         </a>{" "}
         (ECB)

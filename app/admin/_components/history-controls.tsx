@@ -1,17 +1,164 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
-import { FileUp, History } from "lucide-react";
+import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
+import Link from "next/link";
+import { Calculator, Check, FileUp, History, ListFilter, X } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { RowButton } from "@/components/ui/row-link";
 import { DatePicker } from "@/components/ui/date-picker";
+import { SearchFieldCount } from "@/components/ui/search-field";
+import { Sheet, SheetBody, SheetClose, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { FormState } from "@/lib/finance/form-state";
 import { dayLabel, dayRangeLabel } from "@/lib/finance/dates";
 import { configureInvestmentHistory, continueInvestmentHistory, importInvestmentReport, prepareHoldingCosts, previewInvestmentReport, setHistoryEnabled, type HistoryPreview } from "../_actions/history";
-import { FormField, FormFooter, FormSheet, notify, useFormAction } from "./form";
+import type { FilterLink } from "./filter-links";
+import { FormField, FormFooter, FormSheet, FormSheetContent, notify, useFormAction } from "./form";
 import { ImportAction, NativeAmount } from "./import-controls";
+
+/**
+ * Phones: a list's filters (History's account and type, Bank activity's bank and filing) in one bottom sheet, opened
+ * by the filter icon beside the search field (inside its SearchField, so it is the field's height), with the number
+ * that are on in its corner. The list starts on the first screen; picking a filter closes the sheet and loads it.
+ */
+export function FiltersSheet({ groups, active, children }: { groups: { label: string; links: FilterLink[] }[]; active: number; children?: ReactNode }) {
+  return (
+    <Sheet>
+      <SheetTrigger asChild>
+        <Button variant="outline" size="icon" className="relative" aria-label={active ? `Filters, ${active} on` : "Filters"}>
+          <ListFilter />
+          <SearchFieldCount count={active} />
+        </Button>
+      </SheetTrigger>
+      <SheetContent side="auto" aria-describedby={undefined}>
+        <SheetHeader>
+          <SheetTitle>Filters</SheetTitle>
+        </SheetHeader>
+        <SheetBody>
+          <div className="flex flex-col gap-6">
+            {groups.map((group) => (
+              <nav key={group.label} aria-label={group.label} className="flex flex-col gap-2">
+                <h3 className="text-sm font-semibold">{group.label}</h3>
+                <div className="flex flex-wrap gap-2">
+                  {group.links.map((link) => (
+                    <SheetClose key={link.key} asChild>
+                      <Button asChild size="sm" variant="chip">
+                        <Link href={link.href} aria-current={link.active ? "true" : undefined}>
+                          {link.active && <Check aria-hidden />}
+                          {link.label}
+                        </Link>
+                      </Button>
+                    </SheetClose>
+                  ))}
+                </div>
+              </nav>
+            ))}
+            {children}
+          </div>
+        </SheetBody>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+/** One filter that's on, as a chip that takes it off. */
+export interface ActiveFilter {
+  key: string;
+  label: ReactNode;
+  /** The same list without this filter. */
+  href: string;
+  /** What taking it off does, for screen readers: "Show all accounts, not only Binance". */
+  name: string;
+}
+
+/**
+ * Phones: under the search row, while the list is narrowed (render it only then), the filters that are on as chips
+ * that remove them (one row that scrolls sideways) and how many entries are left, on the right.
+ */
+export function ActiveFilters({ filters, count }: { filters: ActiveFilter[]; count: ReactNode }) {
+  return (
+    <div className="flex min-h-8 items-center gap-3">
+      {filters.length > 0 && (
+        <nav aria-label="Filters on" className="-ml-4 flex min-w-0 flex-1 gap-2 overflow-x-auto pl-4 scrollbar-none">
+          {filters.map((filter) => (
+            <Button key={filter.key} asChild size="sm" variant="chip">
+              <Link href={filter.href} aria-label={filter.name}>
+                {filter.label} <X aria-hidden />
+              </Link>
+            </Button>
+          ))}
+        </nav>
+      )}
+      <p className="ml-auto shrink-0 text-sm text-muted-foreground">{count}</p>
+    </div>
+  );
+}
+
+/**
+ * From lg: History's header buttons, Cost estimates and Imports, each opening its sheet. The buttons are made here, on
+ * the client: a button made on the server and handed to a sheet as its trigger can still be streaming in when the
+ * sheet renders, and the trigger can't take hold of it (the whole view then failed to load).
+ */
+export function HistoryHeaderActions({ imports, costs }: { imports: ReactNode; costs: ReactNode | null }) {
+  return (
+    <>
+      {costs && (
+        <FormSheet wide title="Spot trade cost estimates" description="Estimates from imported trades, not a tax return." trigger={<Button variant="ghost" size="sm">Cost estimates</Button>}>
+          {costs}
+        </FormSheet>
+      )}
+      <FormSheet title="Imports" description="Load older activity and see how far imports have got." trigger={<Button variant="outline" size="sm">Imports</Button>}>
+        {imports}
+      </FormSheet>
+    </>
+  );
+}
+
+/**
+ * Below lg: History's occasional tools (imports, Spot cost estimates) as rows at the end of the list, each opening the
+ * same sheet the desktop header opens, rather than a second "…" under the app bar's own. Closing a sheet hands focus
+ * back to its row.
+ */
+export function HistoryTools({ imports, costs }: { imports: ReactNode; costs: ReactNode | null }) {
+  const [open, setOpen] = useState<"imports" | "costs" | null>(null);
+  const importsRow = useRef<HTMLButtonElement>(null);
+  const costsRow = useRef<HTMLButtonElement>(null);
+  // Each sheet hands focus back to the row that opened it.
+  const backToImports = (event: Event) => {
+    event.preventDefault();
+    importsRow.current?.focus();
+  };
+  const backToCosts = (event: Event) => {
+    event.preventDefault();
+    costsRow.current?.focus();
+  };
+  return (
+    <nav aria-label="History tools" className="flex flex-col">
+      <RowButton ref={importsRow} divider icon={<FileUp />} description="Load older activity and see how far imports have got" onClick={() => setOpen("imports")}>
+        Imports
+      </RowButton>
+      {costs && (
+        <RowButton ref={costsRow} divider icon={<Calculator />} description="What your Spot trades cost, first in, first out" onClick={() => setOpen("costs")}>
+          Cost estimates
+        </RowButton>
+      )}
+      <Sheet open={open === "imports"} onOpenChange={(next) => setOpen(next ? "imports" : null)}>
+        <FormSheetContent title="Imports" description="Load older activity and see how far imports have got." onClose={() => setOpen(null)} onCloseAutoFocus={backToImports}>
+          {imports}
+        </FormSheetContent>
+      </Sheet>
+      {costs && (
+        <Sheet open={open === "costs"} onOpenChange={(next) => setOpen(next ? "costs" : null)}>
+          <FormSheetContent wide title="Spot trade cost estimates" description="Estimates from imported trades, not a tax return." onClose={() => setOpen(null)} onCloseAutoFocus={backToCosts}>
+            {costs}
+          </FormSheetContent>
+        </Sheet>
+      )}
+    </nav>
+  );
+}
 
 export function ConfigureHistoryButton({ yesterday }: { yesterday: string }) {
   return <FormSheet trigger={<Button variant="outline" size="sm"><History />Set up import</Button>} title="Load Binance history" description="Choose a start date for Earn and crypto transfers, and list every Spot pair you have traded."><ConfigureForm yesterday={yesterday} /></FormSheet>;

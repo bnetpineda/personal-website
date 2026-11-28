@@ -5,7 +5,7 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescript
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "@/components/ui/item";
-import { Sheet } from "@/components/ui/sheet";
+import { Sheet, SheetActions } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
 import { MAX_UPLOAD_BYTES } from "@/lib/finance/backup-limits";
 import { previewRestore, restoreFromBackup, type RestorePreview } from "../_actions/backup";
@@ -96,11 +96,11 @@ export function RestoreBackup({ open, onOpenChange, onCloseAutoFocus }: {
             <Input id="restore-backup" name="backup" type="file" accept=".json,application/json" required disabled={pending}
               aria-invalid={Boolean(error)} onChange={() => { setPreview(null); setUpload(null); setError(undefined); }} />
           </FormField>
-          <div className="flex justify-end">
+          <SheetActions>
             <Button type="submit" variant={preview ? "outline" : "default"} disabled={pending}>
               {pending && !confirming && <Spinner />} Check backup
             </Button>
-          </div>
+          </SheetActions>
         </form>
 
         {preview?.counts && (
@@ -118,9 +118,9 @@ export function RestoreBackup({ open, onOpenChange, onCloseAutoFocus }: {
                 </Item>
               ))}
             </ItemGroup>
-            <div className="flex justify-end">
+            <SheetActions>
               <Button disabled={pending || !fresh} onClick={() => setConfirming(true)}>Restore</Button>
-            </div>
+            </SheetActions>
           </div>
         )}
 

@@ -97,17 +97,21 @@ const STATEMENT_FILES = ".csv,.pdf,text/csv,application/pdf";
  * Opens the file picker straight away. Any mix of Wise CSVs and MariBank or GoTyme PDFs works, picked
  * or dropped on the button; `accept` only narrows what the picker shows first.
  */
-export function ImportStatementsButton({ label = "Import statements", accept = STATEMENT_FILES, size = "sm" }: {
+export function ImportStatementsButton({ label = "Import statements", accept = STATEMENT_FILES, size = "sm", name, primary = false }: {
   label?: string; accept?: string;
   /** "xs" next to an alert on the dashboard. */
   size?: "sm" | "xs";
+  /** A fuller name for screen readers when the label is short ("Import" → "Import statements"). */
+  name?: string;
+  /** Lime: the upload is what this sheet is for (a bank whose statement is due). */
+  primary?: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const { pending, count, send, dialog } = useStatementImport();
   const pick = (files: File[]) => { send(files); if (input.current) input.current.value = ""; };
   return <>
     <input ref={input} type="file" accept={accept} multiple hidden onChange={(e) => pick([...(e.target.files ?? [])])} />
-    <Button variant="outline" size={size} disabled={pending} onClick={() => input.current?.click()}
+    <Button variant={primary ? "default" : "outline"} size={size} disabled={pending} aria-label={pending ? undefined : name} onClick={() => input.current?.click()}
       onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); e.stopPropagation(); if (!pending) pick([...e.dataTransfer.files]); }}>
       {pending ? <><Spinner />Importing {count} {count === 1 ? "file" : "files"}…</> : <><FileUp />{label}</>}
     </Button>
@@ -115,16 +119,16 @@ export function ImportStatementsButton({ label = "Import statements", accept = S
   </>;
 }
 
-export function ImportWiseButton({ size }: { size?: "sm" | "xs" }) {
-  return <ImportStatementsButton size={size} label="Import CSVs" accept=".csv,text/csv" />;
+export function ImportWiseButton({ size, primary }: { size?: "sm" | "xs"; primary?: boolean }) {
+  return <ImportStatementsButton size={size} primary={primary} label="Import CSVs" accept=".csv,text/csv" />;
 }
 
-export function ImportMariBankButton({ size }: { size?: "sm" | "xs" }) {
-  return <ImportStatementsButton size={size} label="Import PDFs" accept=".pdf,application/pdf" />;
+export function ImportMariBankButton({ size, primary }: { size?: "sm" | "xs"; primary?: boolean }) {
+  return <ImportStatementsButton size={size} primary={primary} label="Import PDFs" accept=".pdf,application/pdf" />;
 }
 
-export function ImportGoTymeButton({ size }: { size?: "sm" | "xs" }) {
-  return <ImportStatementsButton size={size} label="Import PDFs" accept=".pdf,application/pdf" />;
+export function ImportGoTymeButton({ size, primary }: { size?: "sm" | "xs"; primary?: boolean }) {
+  return <ImportStatementsButton size={size} primary={primary} label="Import PDFs" accept=".pdf,application/pdf" />;
 }
 
 /**
@@ -191,9 +195,10 @@ export function RuleToggle({ id, enabled, name }: { id: string; enabled: boolean
   return <ImportAction label={`${enabled ? "Pause" : "Resume"} rule “${name}”`} action={() => setRuleEnabled(id, !enabled)}>{enabled ? "Pause" : "Resume"}</ImportAction>;
 }
 
+/** "New rule" on phones (named for what it adds, like every list's add button); "Category rule" from lg, as before. */
 export function AddRuleButton({ categories }: { categories: Category[] }) {
-  return <FormSheet trigger={<Button variant="outline" size="sm"><Plus />Category rule</Button>} title="Add category rule"
-    description="Matching income and expenses post straight to this category before AI sees them. The most specific text wins."><RuleForm categories={categories} /></FormSheet>;
+  return <FormSheet trigger={<Button variant="outline" size="sm"><Plus /><span className="max-lg:hidden">Category rule</span><span className="lg:hidden">New rule</span></Button>} title="Add category rule"
+    description="Income and spending that match go straight to this category, every time. The most specific text wins."><RuleForm categories={categories} /></FormSheet>;
 }
 export interface RuleDTO {
   id: string;

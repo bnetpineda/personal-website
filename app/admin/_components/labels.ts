@@ -1,3 +1,5 @@
+import type { BankFiling } from "@/lib/finance/imports/review";
+
 /*
  * The admin's words for things that show on more than one page, so the same state never has two
  * names (a stale manual value was "Value due" on the Overview and "worth checking" on Accounts).
@@ -59,4 +61,25 @@ export function entryStatusLabel(status: string): string {
 function humanize(value: string): string {
   const words = value.replace(/[_-]+/g, " ").trim();
   return words ? words[0].toUpperCase() + words.slice(1) : "";
+}
+
+/**
+ * How a bank statement line was filed, in Bank activity's words (decision 12 of .mobile-ux/R5-SPEC.md: plain words, and
+ * no page that isn't in the navigation, such as "Transactions"). Counted lines are in the Overview's income or spending;
+ * the rest are left out of it.
+ */
+export const BANK_FILING_WORDS: Record<BankFiling, string> = {
+  posted: "Counted",
+  transfer: "Transfer",
+  ignored: "Ignored",
+  duplicate: "Already logged",
+  pending: "Not filed yet",
+  investment: "Investment",
+};
+
+/** The statements a figure waits on, in plain words: "Needs the A statement", "Needs the A and B statements". */
+export function needsStatements(banks: readonly string[]): string {
+  if (!banks.length) return "Needs every statement";
+  const names = banks.length > 1 ? `${banks.slice(0, -1).join(", ")} and ${banks.at(-1)}` : banks[0];
+  return `Needs the ${names} ${banks.length === 1 ? "statement" : "statements"}`;
 }

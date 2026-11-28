@@ -48,6 +48,14 @@ function Strategy({ title, hint, plan, best }: { title: string; hint: string; pl
   );
 }
 
+const PLAN_NOTE = (
+  <>
+    <p>Each month adds interest, pays every debt&apos;s minimum, then puts the extra on one debt. When a debt is paid off, its payment moves to the next.</p>
+    <p>A debt with no minimum saved is assumed to pay its interest plus 1% of the balance, at least ₱500. Debts in other currencies are converted at today&apos;s rate.</p>
+    <p>This is an estimate from your saved balances and rates, not the lender&apos;s schedule.</p>
+  </>
+);
+
 /**
  * The debts' payoff plan: a fixed monthly payment (every minimum plus an extra), with a cleared
  * debt's payment rolled onto the next. Avalanche pays the highest rate first, snowball the smallest
@@ -63,16 +71,24 @@ export function DebtPlanner({ debts, missingFx, today, className }: { debts: Pla
   const minimums = debts.reduce((sum, d) => sum + (d.minPayment && d.minPayment > 0 ? d.minPayment : assumedMinimum(d, ratePer)), 0);
   return (
     <Card id="payoff" className={className}>
-      <CardHeader className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex flex-col gap-1">
-          <CardTitle>Payoff plan</CardTitle>
+      {/* Phones: the header every card has (its wrapper steps aside for the grid), the small print behind an ⓘ on the title's line. */}
+      <CardHeader className="sm:flex sm:flex-wrap sm:items-start sm:justify-between sm:gap-2">
+        <div className="flex flex-col gap-1 max-sm:contents">
+          <CardTitle>
+            <h2>Payoff plan</h2>
+          </CardTitle>
           <CardDescription>How soon your debts are gone at a steady monthly payment, and which order costs less.</CardDescription>
         </div>
-        <InfoNote label="How it's worked out" title="About the payoff plan">
-          <p>Each month adds interest, pays every debt&apos;s minimum, then puts the extra on one debt. When a debt is paid off, its payment moves to the next.</p>
-          <p>A debt with no minimum saved is assumed to pay its interest plus 1% of the balance, at least ₱500. Debts in other currencies are converted at today&apos;s rate.</p>
-          <p>This is an estimate from your saved balances and rates, not the lender&apos;s schedule.</p>
-        </InfoNote>
+        <span className="max-sm:hidden">
+          <InfoNote label="How it's worked out" title="About the payoff plan">
+            {PLAN_NOTE}
+          </InfoNote>
+        </span>
+        <CardAction className="sm:hidden">
+          <InfoNote variant="icon" label="About the payoff plan" title="About the payoff plan" align="end">
+            {PLAN_NOTE}
+          </InfoNote>
+        </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <div className="grid gap-4 sm:grid-cols-2">

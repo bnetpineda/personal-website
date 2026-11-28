@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { Link2, RefreshCw, Unplug } from "lucide-react";
+import { ChevronRight, Link2, RefreshCw, Unplug } from "lucide-react";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -104,8 +104,11 @@ export function ConnectAccountButton({ provider, connected = false, primary = fa
   );
 }
 
-/** `compact` (the dashboard header): an icon below 2xl, and the outcome is announced and toasted without a line under the button. */
-export function SyncConnectionsButton({ provider, disabled = false, compact = false }: { provider?: SyncProvider; disabled?: boolean; compact?: boolean }) {
+/**
+ * `compact` (the dashboard header): an icon below 2xl, and the outcome is announced and toasted without a line under the button.
+ * `label` replaces the visible words ("Sync all" in the header of Accounts' synced list on phones).
+ */
+export function SyncConnectionsButton({ provider, disabled = false, compact = false, label }: { provider?: SyncProvider; disabled?: boolean; compact?: boolean; label?: string }) {
   const [pending, startTransition] = useTransition();
   const [message, setMessage] = useState("");
   const run = () => startTransition(async () => {
@@ -122,7 +125,7 @@ export function SyncConnectionsButton({ provider, disabled = false, compact = fa
       {/* Each account's button names its account, so a list of them doesn't read as three identical "Sync now"s. */}
       <Button variant="outline" size="sm" onClick={run} disabled={pending || disabled} aria-label={provider ? `Sync ${PROVIDER_META[provider].name} now` : compact ? "Sync accounts" : undefined}>
         {pending ? <Spinner /> : <RefreshCw />}
-        <span className={cn(compact && "hidden 2xl:inline")}>{pending ? "Syncing…" : provider ? "Sync now" : "Sync accounts"}</span>
+        <span className={cn(compact && "hidden 2xl:inline")}>{pending ? "Syncing…" : label ?? (provider ? "Sync now" : "Sync accounts")}</span>
       </Button>
       <span role="status" aria-live="polite" className={cn("text-xs text-muted-foreground", compact && "sr-only")}>{message}</span>
     </div>
@@ -160,8 +163,62 @@ export function SyncNowButton({ provider, label = false, disabled = false }: { p
   );
 }
 
-export function ConnectionSettings({ provider, enabled, included, hasSnapshot }: {
-  provider: SyncProvider; enabled: boolean; included: boolean; hasSnapshot: boolean;
+/*
+ * Sheet triggers for Accounts, made here on the client: a trigger made on the server and handed to a sheet can still
+ * be streaming in when the sheet renders, and the sheet then can't take hold of it (the view fails to load). What
+ * goes inside the trigger and the sheet's content can come from the server.
+ */
+
+/**
+ * An account as a phone row that opens its sheet: the row's content (`children`: name and state, balance and how
+ * current it is) in one button whose overlay covers the row, ending in a chevron, so it reads as something that opens,
+ * like the Bank activity row under the lists. Place it in an `Item size="row" variant="interactive"`.
+ *
+ * `anchor`: the account's id in links (`/admin/connections#binance`, from an alert or a Portfolio card). On a phone,
+ * where the account is this row and not a card, arriving by such a link opens its sheet (with its fix) right away.
+ */
+export function AccountSheetRow({ title, description, sheet, anchor, children }: { title: string; description?: string; sheet: ReactNode; anchor?: string; children: ReactNode }) {
+  const row = useRef<HTMLButtonElement>(null);
+  const arrived = useRef(false);
+  useEffect(() => {
+    const button = row.current;
+    // Only where this row is the account on screen (phones; from sm the card with that id is), and once: a second
+    // click (an effect run twice in development) would close it again.
+    if (arrived.current || !anchor || !button || window.location.hash !== `#${anchor}` || button.offsetParent == null) return;
+    arrived.current = true;
+    button.scrollIntoView({ block: "center" });
+    button.click();
+  }, [anchor]);
+  return (
+    <FormSheet
+      title={title}
+      description={description}
+      trigger={
+        <button ref={row} type="button" className="flex min-w-0 flex-1 items-start gap-3 text-left outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring">
+          {children}
+          <ChevronRight aria-hidden className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+        </button>
+      }
+    >
+      {sheet}
+    </FormSheet>
+  );
+}
+
+/** A quiet text button that opens a sheet of an account's extras (its Balances, Manage). `name` is its full accessible name. */
+export function AccountSheetButton({ label, name, title, description, wide = false, children }: {
+  label: string; name: string; title: string; description?: string; wide?: boolean; children: ReactNode;
+}) {
+  return (
+    <FormSheet wide={wide} title={title} description={description} trigger={<Button variant="ghost" size="sm" aria-label={name}>{label}</Button>}>
+      {children}
+    </FormSheet>
+  );
+}
+
+/** `reconnect={false}` leaves out Reconnect where the same sheet already offers it as its main action. */
+export function ConnectionSettings({ provider, enabled, included, hasSnapshot, reconnect = true }: {
+  provider: SyncProvider; enabled: boolean; included: boolean; hasSnapshot: boolean; reconnect?: boolean;
 }) {
   const [pending, startTransition] = useTransition();
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -185,7 +242,7 @@ export function ConnectionSettings({ provider, enabled, included, hasSnapshot }:
         <FieldDescription>Pausing sync keeps saved balances in your totals.</FieldDescription>
       </Field>
       <div className="flex flex-wrap items-start gap-2">
-        <ConnectAccountButton provider={provider} connected />
+        {reconnect && <ConnectAccountButton provider={provider} connected />}
         <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
           <AlertDialogTrigger asChild><Button variant="ghost" size="sm" disabled={pending}><Unplug /> Disconnect</Button></AlertDialogTrigger>
           <AlertDialogContent>

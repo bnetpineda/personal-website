@@ -16,13 +16,16 @@ function useModifierLabel() {
 /** Starts loading the menu's code, e.g. when the pointer reaches the button, so opening it doesn't wait. */
 export const preloadCommandMenu = () => void import("./command-menu");
 
-/** Search and commands, the fast way to everything; the visible navigation sits beside it. */
+/**
+ * Search and commands, the fast way to everything; the visible navigation sits beside it. An outline
+ * button from lg; in the phone's app bar a 44px icon like its neighbours.
+ */
 export function CommandButton({ onOpen }: { onOpen: () => void }) {
   const modifier = useModifierLabel();
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button variant="outline" size="sm" data-command-trigger onClick={onOpen} onPointerEnter={preloadCommandMenu} onFocus={preloadCommandMenu} aria-label="Search and commands" aria-keyshortcuts="Control+K Meta+K">
+        <Button variant="bar" size="bar" data-command-trigger onClick={onOpen} onPointerEnter={preloadCommandMenu} onFocus={preloadCommandMenu} onTouchStart={preloadCommandMenu} aria-label="Search and commands" aria-keyshortcuts="Control+K Meta+K">
           <Search />
           <span className="hidden 2xl:inline">Search</span>
         </Button>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useTransition, type ReactNode, type RefObject } from "react";
+import { useRef, useState, useTransition, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { Archive, ArchiveRestore, MoreHorizontal, Pencil, Trash2 } from "lucide-react";
 import {
   AlertDialog,
@@ -25,6 +25,7 @@ import { Sheet } from "@/components/ui/sheet";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { Spinner } from "@/components/ui/spinner";
 import type { FormState } from "@/lib/finance/form-state";
+import { cn } from "@/lib/utils";
 import { FormSheetContent, notify } from "./form";
 import { captureRowFocus, keepFocusAfterRemoval, restoreRowFocus, type RowFocusReturn } from "./row-focus";
 
@@ -66,7 +67,10 @@ export interface RowActionsProps<D = unknown> {
   deleteWarning?: string;
 }
 
-/** "…" menu for a row: edit in a sheet, extra sheets/actions, archive/restore, delete. */
+/**
+ * "…" menu for a row: edit in a sheet, extra sheets/actions, archive/restore, delete. With an edit sheet, phones
+ * get the sheet instead (the row opens it) and the rest sits in the sheet's own "…".
+ */
 export function RowActions<D>({
   name,
   editTitle,
@@ -117,9 +121,8 @@ export function RowActions<D>({
       }
     });
 
-  const deleteNow = () => {
+  const deleteNow = (target: RowFocusReturn | null) => {
     // The row (and this menu) leave the page once it re-renders; keep keyboard focus on the next row.
-    const target = captureRowFocus(menuTriggerRef.current);
     startTransition(async () => {
       const result = await onDelete!();
       const { deleted } = result;
@@ -128,58 +131,107 @@ export function RowActions<D>({
     });
   };
 
+  // On phones the row itself opens the edit sheet and the row's "…" goes away: the sheet's own "…" (beside
+  // ✕, away from Save) holds the other sheets, actions, archive and delete.
+  const sheetMenu = Boolean(editForm) && (sheets.length > 0 || Boolean(actions?.length) || Boolean(onToggleArchive) || Boolean(onDelete));
+  const closeSheet = () => setEditing(false);
+  const items = (fromSheet: boolean) => {
+    const before = (fromSheet ? 0 : editForm ? 1 : 0) + sheets.length + (actions?.length ?? 0) + (onToggleArchive ? 1 : 0);
+    return (
+      <>
+        {!fromSheet && editForm && (
+          <DropdownMenuItem onSelect={() => openFromMenu(() => setEditing(true))}>
+            {editIcon} {editLabel}
+          </DropdownMenuItem>
+        )}
+        {sheets.map((s) => (
+          <DropdownMenuItem
+            key={s.label}
+            onSelect={() => {
+              if (!fromSheet) return openFromMenu(() => setOpenSheet(s.label));
+              closeSheet();
+              setOpenSheet(s.label);
+            }}
+          >
+            {s.icon} {s.label}
+          </DropdownMenuItem>
+        ))}
+        {actions?.map((a) => (
+          <DropdownMenuItem key={a.label} onSelect={() => run(a.run, fromSheet ? closeSheet : undefined)}>
+            {a.icon} {a.label}
+          </DropdownMenuItem>
+        ))}
+        {onToggleArchive && (
+          <DropdownMenuItem onSelect={() => run(onToggleArchive, fromSheet ? closeSheet : undefined)}>
+            {archived ? <ArchiveRestore /> : <Archive />} {archived ? "Restore" : "Archive"}
+          </DropdownMenuItem>
+        )}
+        {onDelete && (
+          <>
+            {before > 0 && <DropdownMenuSeparator />}
+            <DropdownMenuItem
+              variant="destructive"
+              onSelect={() => {
+                if (onRestore) {
+                  if (fromSheet) closeSheet();
+                  return deleteNow(fromSheet ? returnFocusRef.current : captureRowFocus(menuTriggerRef.current));
+                }
+                if (fromSheet) setConfirming(true);
+                else openFromMenu(() => setConfirming(true));
+              }}
+            >
+              <Trash2 /> Delete
+            </DropdownMenuItem>
+          </>
+        )}
+      </>
+    );
+  };
+
   return (
     <>
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger asChild>
-          <Button ref={menuTriggerRef} data-row-focus variant="ghost" size="icon-sm" touch aria-label={`Actions for ${name}`} disabled={pending}>
-            {pending ? <Spinner /> : <MoreHorizontal />}
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="end"
-          onCloseAutoFocus={(event) => {
-            // The sheet/confirmation owns initial focus when a menu item opens it.
-            if (openingOverlayRef.current) {
-              event.preventDefault();
-              openingOverlayRef.current = false;
-            }
-          }}
-        >
-          {editForm && (
-            <DropdownMenuItem onSelect={() => openFromMenu(() => setEditing(true))}>
-              {editIcon} {editLabel}
-            </DropdownMenuItem>
-          )}
-          {sheets.map((s) => (
-            <DropdownMenuItem key={s.label} onSelect={() => openFromMenu(() => setOpenSheet(s.label))}>
-              {s.icon} {s.label}
-            </DropdownMenuItem>
-          ))}
-          {actions?.map((a) => (
-            <DropdownMenuItem key={a.label} onSelect={() => run(a.run)}>
-              {a.icon} {a.label}
-            </DropdownMenuItem>
-          ))}
-          {onToggleArchive && (
-            <DropdownMenuItem onSelect={() => run(onToggleArchive)}>
-              {archived ? <ArchiveRestore /> : <Archive />} {archived ? "Restore" : "Archive"}
-            </DropdownMenuItem>
-          )}
-          {onDelete && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem variant="destructive" onSelect={() => (onRestore ? deleteNow() : openFromMenu(() => setConfirming(true)))}>
-                <Trash2 /> Delete
-              </DropdownMenuItem>
-            </>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <span className={cn("contents", editForm && "max-sm:hidden")}>
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <Button ref={menuTriggerRef} data-row-focus variant="ghost" size="icon-sm" touch aria-label={`Actions for ${name}`} disabled={pending}>
+              {pending ? <Spinner /> : <MoreHorizontal />}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            onCloseAutoFocus={(event) => {
+              // The sheet/confirmation owns initial focus when a menu item opens it.
+              if (openingOverlayRef.current) {
+                event.preventDefault();
+                openingOverlayRef.current = false;
+              }
+            }}
+          >
+            {items(false)}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </span>
 
       {editForm && (
         <Sheet open={editing} onOpenChange={setEditing}>
-          <FormSheetContent title={editTitle ?? `Edit ${name}`} description={editDescription} onClose={() => setEditing(false)} onCloseAutoFocus={onCloseAutoFocus}>
+          <FormSheetContent
+            title={editTitle ?? `Edit ${name}`}
+            description={editDescription}
+            onClose={closeSheet}
+            onCloseAutoFocus={onCloseAutoFocus}
+            menu={
+              sheetMenu && (
+                <DropdownMenu modal={false}>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="icon" aria-label={`More for ${name}`} disabled={pending}>
+                      {pending ? <Spinner /> : <MoreHorizontal />}
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">{items(true)}</DropdownMenuContent>
+                </DropdownMenu>
+              )
+            }
+          >
             {editForm}
           </FormSheetContent>
         </Sheet>
@@ -201,7 +253,8 @@ export function RowActions<D>({
             if (!open) setError(undefined);
           }}
         >
-          <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
+          {/* Asked from the edit sheet, focus goes back into the sheet; from the row's menu, to the row. */}
+          <AlertDialogContent onCloseAutoFocus={editing ? undefined : onCloseAutoFocus}>
             <AlertDialogHeader>
               <AlertDialogTitle>Delete {name}?</AlertDialogTitle>
               <AlertDialogDescription>{error ?? deleteWarning}</AlertDialogDescription>
@@ -214,6 +267,7 @@ export function RowActions<D>({
                 onClick={() =>
                   run(onDelete, () => {
                     setConfirming(false);
+                    closeSheet();
                     keepFocusAfterRemoval(returnFocusRef.current);
                   })
                 }
@@ -238,6 +292,7 @@ export function EditableRow<D>({
   media,
   aside,
   extra,
+  phoneActions,
   size = "sm",
   children,
   returnFocusRef: providedReturnFocusRef,
@@ -247,12 +302,19 @@ export function EditableRow<D>({
   aside?: ReactNode;
   /** Controls of their own next to the "…" menu (above the row's tap area), e.g. a category picker. */
   extra?: ReactNode;
-  size?: "sm" | "xs";
+  /**
+   * Phones: with an edit sheet the "…" lives in the sheet, so the actions column is hidden as well and the row's
+   * amount reaches the right edge (where group totals end). "show" keeps it for an extra that must stay (Pay).
+   */
+  phoneActions?: "show" | "hide";
+  /** `row`: a list record (56px, title and amount on one line). */
+  size?: ComponentProps<typeof Item>["size"];
   children: ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
   const localReturnFocusRef = useRef<RowFocusReturn | null>(null);
   const returnFocusRef = providedReturnFocusRef ?? localReturnFocusRef;
+  const onPhone = phoneActions ?? (actions.editForm ? "hide" : "show");
   return (
     <Item size={size} variant="interactive">
       <button
@@ -269,10 +331,17 @@ export function EditableRow<D>({
         {children}
         {aside}
       </button>
-      <ItemActions>
-        {extra}
-        <RowActions {...actions} editOpen={editing} onEditOpenChange={setEditing} returnFocusRef={returnFocusRef} />
-      </ItemActions>
+      {onPhone === "hide" ? (
+        <ItemActions className="max-sm:hidden">
+          {extra}
+          <RowActions {...actions} editOpen={editing} onEditOpenChange={setEditing} returnFocusRef={returnFocusRef} />
+        </ItemActions>
+      ) : (
+        <ItemActions>
+          {extra}
+          <RowActions {...actions} editOpen={editing} onEditOpenChange={setEditing} returnFocusRef={returnFocusRef} />
+        </ItemActions>
+      )}
     </Item>
   );
 }

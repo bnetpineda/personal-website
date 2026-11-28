@@ -1,9 +1,10 @@
 import { Badge } from "@/components/ui/badge";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from "@/components/ui/item";
+import { MetaList } from "@/components/ui/meta-list";
 import { Swatch } from "@/components/ui/swatch";
 import type { RecurringRow } from "@/lib/dal";
 import type { CashFlowKind } from "@/lib/finance/constants";
-import { daysBetween, dayLabel } from "@/lib/finance/dates";
+import { daysBetween, dayLabel, shortDayLabel } from "@/lib/finance/dates";
 import type { Occurrence } from "@/lib/finance/recurrence";
 import { skipRecurring } from "../_actions/recurring";
 import { CashFlowForm, type FormCategory } from "./cash-flow-form";
@@ -12,16 +13,31 @@ import { Money, Panel } from "./ui";
 
 /* Server-safe pieces for recurring items (lists of scheduled occurrences). */
 
-export function whenLabel(date: string, today: string): string {
+/** When an occurrence falls, in parts: "Today", "Tomorrow", or the day and how far off it is ("Mon, Dec 1", "in 3 d"). */
+export function whenParts(date: string, today: string): string[] {
   const inDays = daysBetween(today, date);
-  if (inDays === 0) return "Today";
-  if (inDays === 1) return "Tomorrow";
-  if (inDays < 0) return `${dayLabel(date)} · ${-inDays} d ago`;
-  return `${dayLabel(date)} · in ${inDays} d`;
+  if (inDays === 0) return ["Today"];
+  if (inDays === 1) return ["Tomorrow"];
+  if (inDays < 0) return [dayLabel(date), `${-inDays} d ago`];
+  return [dayLabel(date), `in ${inDays} d`];
 }
 
-/** Scheduled occurrences, signed (+ income / − expense) so a mixed list reads as cash flow. */
-export function OccurrenceList({ items, today, size = "sm" }: { items: Occurrence<RecurringRow>[]; today: string; size?: "sm" | "xs" }) {
+export function whenLabel(date: string, today: string): string {
+  return whenParts(date, today).join(" · ");
+}
+
+/** A schedule's next date in a phone row's meta line: "Due today", "Due tomorrow", "Next Dec 1". */
+export function nextLabel(date: string, today: string): string {
+  const inDays = daysBetween(today, date);
+  return inDays === 0 ? "Due today" : inDays === 1 ? "Due tomorrow" : `Next ${shortDayLabel(date)}`;
+}
+
+/**
+ * Scheduled occurrences, signed (+ income / − expense) so a mixed list reads as cash flow. `row`: the phone
+ * list record (title and amount on one line, the date and category under it on one line).
+ */
+export function OccurrenceList({ items, today, size = "sm" }: { items: Occurrence<RecurringRow>[]; today: string; size?: "sm" | "xs" | "row" }) {
+  const row = size === "row";
   return (
     <ItemGroup>
       {items.map(({ item: r, date }) => (
@@ -31,14 +47,21 @@ export function OccurrenceList({ items, today, size = "sm" }: { items: Occurrenc
           </ItemMedia>
           <ItemContent>
             <ItemTitle>
-              {r.description}
+              {row ? <span className="truncate">{r.description}</span> : r.description}
               {!r.autoPost && <Badge variant="outline">Confirm</Badge>}
             </ItemTitle>
-            <ItemDescription>{[whenLabel(date, today), r.categoryName].join(" · ")}</ItemDescription>
+            {row ? (
+              <ItemDescription>
+                <MetaList items={[...whenParts(date, today), r.categoryName]} />
+              </ItemDescription>
+            ) : (
+              <ItemDescription>{[whenLabel(date, today), r.categoryName].join(" · ")}</ItemDescription>
+            )}
           </ItemContent>
           <ItemActions>
-            <span className="font-mono text-sm">
-              <Money value={r.kind === "expense" ? -r.amount : r.amount} currency={r.currency} signed tone />
+            <span className="font-mono text-sm max-lg:type-amount">
+              {/* Phones: the one sign rule for lists (decision 5 of R4-SPEC.md): money in green with +, out in ink. */}
+              <Money value={r.kind === "expense" ? -r.amount : r.amount} currency={r.currency} signed tone={row ? "flow" : true} />
             </span>
           </ItemActions>
         </Item>
@@ -66,7 +89,14 @@ export function DueList({ due, today, categories, accounts, size = "sm" }: DuePr
           <ItemContent>
             <ItemTitle>{r.description}</ItemTitle>
             <ItemDescription>
-              {whenLabel(date, today)} · <Money value={r.kind === "expense" ? -r.amount : r.amount} currency={r.currency} signed tone />
+              {whenLabel(date, today)} ·{" "}
+              {/* Phones: the one sign rule for lists (in green with +, out ink); from lg as before. */}
+              <span className="lg:hidden">
+                <Money value={r.kind === "expense" ? -r.amount : r.amount} currency={r.currency} signed tone="flow" />
+              </span>
+              <span className="max-lg:hidden">
+                <Money value={r.kind === "expense" ? -r.amount : r.amount} currency={r.currency} signed tone />
+              </span>
             </ItemDescription>
           </ItemContent>
           <ItemActions>

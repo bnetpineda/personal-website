@@ -7,6 +7,7 @@ import { dayLabel, shortDayLabel } from "@/lib/finance/dates";
 import { formatMoney } from "@/lib/finance/format";
 import type { ForecastPoint } from "@/lib/finance/forecast";
 import { Masked, PrivacyHiddenContext, maskDigits } from "./privacy";
+import { formatWhole } from "./ui";
 
 const config = {
   expected: { label: "Expected", color: "var(--chart-2)" },
@@ -14,8 +15,27 @@ const config = {
 } satisfies ChartConfig;
 
 /**
- * Projected cash, day by day: the expected line inside the band between your lowest- and
- * highest-paid months, with the emergency-fund level drawn across when a goal sets one.
+ * A projected amount in the tooltip: whole pesos on phones (a projection, the way the card writes it); from lg the
+ * desktop's figure (`desktop`) as before.
+ */
+function Projected({ value, desktop }: { value: number; desktop: string }) {
+  return (
+    <>
+      <span className="lg:hidden">
+        <Masked text={formatWhole(value, "PHP")} />
+      </span>
+      <span className="max-lg:hidden">
+        <Masked text={desktop} />
+      </span>
+    </>
+  );
+}
+
+/**
+ * Projected cash, day by day: the expected line inside the band between your lowest- and highest-paid months, with
+ * the emergency-fund level drawn across when a goal sets one. Drawn only once spending can be taken off (the page
+ * shows a short state until then), and in straight segments between the days: a schedule lands on its day as a
+ * step, never smoothed into a curve that invents the days in between (decision 15 of .mobile-ux/R4-SPEC.md).
  */
 export function CashForecastChart({ points, floor }: { points: ForecastPoint[]; floor: number | null }) {
   const hidden = useContext(PrivacyHiddenContext);
@@ -41,24 +61,28 @@ export function CashForecastChart({ points, floor }: { points: ForecastPoint[]; 
                     return (
                       <div className="flex w-full items-center justify-between gap-4">
                         <span className="text-muted-foreground">Low · high</span>
-                        <span className="font-mono tabular-nums"><Masked text={`${formatMoney(row.low, "PHP", { compact: true })} · ${formatMoney(row.high, "PHP", { compact: true })}`} /></span>
+                        <span className="font-mono tabular-nums">
+                          <Projected value={row.low} desktop={formatMoney(row.low, "PHP", { compact: true })} /> · <Projected value={row.high} desktop={formatMoney(row.high, "PHP", { compact: true })} />
+                        </span>
                       </div>
                     );
                   }
                   return (
                     <div className="flex w-full items-center justify-between gap-4">
                       <span className="text-muted-foreground">Expected</span>
-                      <span className="font-mono tabular-nums"><Masked text={formatMoney(row.expected)} /></span>
+                      <span className="font-mono tabular-nums">
+                        <Projected value={row.expected} desktop={formatMoney(row.expected)} />
+                      </span>
                     </div>
                   );
                 }}
               />
             }
           />
-          <Area dataKey="band" type="monotone" fill="var(--color-band)" fillOpacity={0.2} stroke="none" isAnimationActive={false} />
-          <Line dataKey="expected" type="monotone" dot={false} stroke="var(--color-expected)" strokeWidth={3} isAnimationActive={false} />
+          <Area dataKey="band" type="linear" fill="var(--color-band)" fillOpacity={0.2} stroke="none" isAnimationActive={false} />
+          <Line dataKey="expected" type="linear" dot={false} stroke="var(--color-expected)" strokeWidth={3} isAnimationActive={false} />
           {floor != null && floor > 0 && (
-            <ReferenceLine y={floor} stroke="var(--destructive)" strokeDasharray="6 4" strokeWidth={2} ifOverflow="extendDomain" label={{ value: "Emergency fund", position: "insideTopLeft", fill: "var(--muted-foreground)", fontSize: 11 }} />
+            <ReferenceLine y={floor} stroke="var(--destructive)" strokeDasharray="6 4" strokeWidth={2} ifOverflow="extendDomain" label={{ value: "Emergency fund", position: "insideTopLeft", fill: "var(--muted-foreground)", fontSize: 12 }} />
           )}
         </ComposedChart>
       </ChartContainer>

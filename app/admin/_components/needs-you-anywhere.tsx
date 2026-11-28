@@ -1,17 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState, useTransition } from "react";
-import { Bell } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Spinner } from "@/components/ui/spinner";
 import { getInboxData } from "../_actions/notifications";
-import { NeedsYou, type InboxProps } from "./dashboard";
+import { NeedsYou, NeedsYouBell, type InboxProps } from "./dashboard";
 import { notify } from "./form";
+import { INBOX_CHANGED } from "./notification-controls";
 
 /**
  * Needs you in place on pages other than the Overview: its data loads when opened, so those pages
- * don't pay for it, and reloads while open when an alert is fixed or dismissed.
+ * don't pay for it, and reloads while open when an alert is fixed or dismissed (the layout's count changes) or a
+ * payee is sorted (inboxChanged: payees to sort aren't in the count). `alerts` is the layout's count, made the same
+ * way as the Overview's (inboxCount), and the bell looks the same.
  */
 export function NeedsYouAnywhere({ alerts }: { alerts: number }) {
   const [inbox, setInbox] = useState<InboxProps | null>(null);
@@ -26,6 +25,15 @@ export function NeedsYouAnywhere({ alerts }: { alerts: number }) {
     seen.current = alerts;
     if (open) getInboxData().then(setInbox).catch(() => {});
   }, [alerts, open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const reload = () => {
+      getInboxData().then(setInbox).catch(() => {});
+    };
+    window.addEventListener(INBOX_CHANGED, reload);
+    return () => window.removeEventListener(INBOX_CHANGED, reload);
+  }, [open]);
 
   // The sheet's own trigger unmounts with it, so put keyboard focus back on this button.
   useEffect(() => {
@@ -48,13 +56,11 @@ export function NeedsYouAnywhere({ alerts }: { alerts: number }) {
     );
   }
   return (
-    <Button
+    <NeedsYouBell
       ref={button}
-      variant="outline"
-      size="sm"
-      className="relative"
+      count={alerts}
+      pending={pending}
       disabled={pending}
-      aria-label={`Needs you: ${alerts}`}
       onClick={() => startTransition(async () => {
         try {
           setInbox(await getInboxData());
@@ -62,10 +68,6 @@ export function NeedsYouAnywhere({ alerts }: { alerts: number }) {
           notify({ ok: false, message: "Couldn't open Needs you. Try again." });
         }
       })}
-    >
-      {pending ? <Spinner /> : <Bell />}
-      <span className="hidden sm:inline">Needs you</span>
-      <Badge className="absolute -top-1 -right-1 sm:static">{alerts}</Badge>
-    </Button>
+    />
   );
 }

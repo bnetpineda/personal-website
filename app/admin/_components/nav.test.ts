@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { dashboardCategoryFilter, dashboardHref, dashboardMonthHref, exportCsvHref, isNavActive, nextMonthWithin, openingMonth } from "./nav";
+import { dashboardCategoryFilter, dashboardHref, dashboardMonthHref, exportCsvHref, isBarActive, isNavActive, nextMonthWithin, openingMonth, pageFrame } from "./nav";
 
 describe("dashboard navigation", () => {
   test("month navigation exits all-time search without dropping the shared filters", () => {
@@ -53,6 +53,38 @@ describe("dashboard navigation", () => {
     expect(isNavActive("/admin/connections", "/admin/categories")).toBe(false);
     expect(isNavActive("/admin", "/admin")).toBe(true);
     expect(isNavActive("/admin/recurring", "/admin/holdings")).toBe(false);
+  });
+
+  test("every page lights a parent tab: Tax lights Recurring, Categories the Overview, Bank activity Accounts", () => {
+    const tabs = ["/admin", "/admin/holdings", "/admin/recurring", "/admin/connections"] as const;
+    const lit = (path: string) => tabs.filter((tab) => isBarActive(tab, path));
+    expect(lit("/admin/tax")).toEqual(["/admin/recurring"]);
+    expect(lit("/admin/categories")).toEqual(["/admin"]);
+    expect(lit("/admin/connections/activity")).toEqual(["/admin/connections"]);
+    expect(lit("/admin/earnings")).toEqual(["/admin/holdings"]);
+    // Lit, but not the page itself: the bar marks it aria-current="true", not "page".
+    expect(isNavActive("/admin/recurring", "/admin/tax", { exact: true })).toBe(false);
+    expect(isNavActive("/admin", "/admin/categories", { exact: true })).toBe(false);
+    // The back arrow goes to the lit tab.
+    expect(pageFrame("/admin/tax")?.parent).toEqual({ href: "/admin/recurring", label: "Recurring" });
+    expect(pageFrame("/admin/categories")?.parent?.href).toBe("/admin");
+    expect(isBarActive("/admin/recurring", "/admin/taxes")).toBe(false);
+    expect(isBarActive("/admin", "/admin/taxes")).toBe(false);
+    // The bar and the desktop rail agree on every page.
+    for (const path of ["/admin", "/admin/tax", "/admin/categories", "/admin/history", "/admin/connections/activity"])
+      for (const tab of tabs) expect(isBarActive(tab, path)).toBe(isNavActive(tab, path));
+  });
+
+  test("the phone's app bar titles every page, and pages under another lead back up to it", () => {
+    // The Overview (and anything unlisted) keeps the wordmark.
+    expect(pageFrame("/admin")).toBeNull();
+    expect(pageFrame("/admin/unknown")).toBeNull();
+    // Portfolio's four views share one title: the section tabs say which view is open.
+    for (const path of ["/admin/holdings", "/admin/earnings", "/admin/history", "/admin/goals"]) expect(pageFrame(path)).toEqual({ title: "Portfolio" });
+    expect(pageFrame("/admin/recurring")?.parent).toBeUndefined();
+    expect(pageFrame("/admin/connections/activity")).toEqual({ title: "Bank activity", parent: { href: "/admin/connections", label: "Accounts" } });
+    expect(pageFrame("/admin/categories")?.parent?.href).toBe("/admin");
+    expect(pageFrame("/admin/tax")?.parent?.href).toBe("/admin/recurring");
   });
 
   test("the next-month arrow stops at this month", () => {

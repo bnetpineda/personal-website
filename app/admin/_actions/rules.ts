@@ -39,7 +39,7 @@ export async function saveRule(_previous: FormState, data: FormData): Promise<Fo
     await db.insert(categoryRules).values(row);
   }
   refreshAdmin();
-  return { ok: true, message: id ? "Rule saved." : "Rule saved. It runs before AI on the next import or sync." };
+  return { ok: true, message: id ? "Rule saved." : "Rule saved. Matching lines are filed this way from the next import or sync." };
 }
 
 /** Removes a rule. Entries it already filed keep their category. */

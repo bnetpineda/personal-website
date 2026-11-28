@@ -71,7 +71,7 @@ export function RecurringForm({
             id={id("description")}
             name="description"
             maxLength={200}
-            placeholder={expense ? "Netflix, rent, Meralco…" : "Salary"}
+            placeholder={expense ? "e.g. Netflix, rent, Meralco" : "e.g. Salary"}
             defaultValue={item?.description}
             aria-invalid={Boolean(error("description"))}
           />
@@ -159,7 +159,7 @@ export function RecurringForm({
           </Select>
         </FormField>
         <FormField id={id("account")} label={expense ? "Paid with" : "Received in"} error={error("account")}>
-          <Input id={id("account")} name="account" list={id("accounts")} maxLength={60} placeholder="GCash" defaultValue={item?.account ?? undefined} />
+          <Input id={id("account")} name="account" list={id("accounts")} maxLength={60} placeholder="e.g. GCash" defaultValue={item?.account ?? undefined} />
           <datalist id={id("accounts")}>
             {accounts.map((a) => (
               <option key={a} value={a} />

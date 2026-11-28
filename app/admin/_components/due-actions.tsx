@@ -44,7 +44,7 @@ export function DueActions({
   const { pending, run } = useRun();
   const when = dayLabel(occurrence.on);
   return (
-    <div className="flex items-center gap-1">
+    <div className="flex items-center gap-2">
       <Button variant="ghost" size="sm" disabled={pending} aria-label={`Skip ${name}, ${when}`} onClick={() => run(onSkip, () => undoRecurring({ undone: [occurrence] }))}>
         Skip
       </Button>

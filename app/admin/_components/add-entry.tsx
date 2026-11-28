@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ComponentProps } from "react";
 import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { Plus } from "lucide-react";
@@ -36,8 +36,25 @@ function Loading() {
 }
 
 /**
+ * The Add trigger: the header's "+ Add" from lg; below lg the bottom bar's raised centre item (a lime circle
+ * over its label), fixed over the bar's middle slot by `size="add"`. One element at every width, so focus
+ * comes back to it when the sheet closes, and it never floats over a page's figures.
+ */
+function AddTrigger(props: ComponentProps<typeof Button>) {
+  return (
+    <Button size="add" onPointerEnter={preloadForm} onFocus={preloadForm} onTouchStart={preloadForm} {...props}>
+      <span data-slot="add-mark">
+        <Plus />
+      </span>
+      <span>Add</span>
+    </Button>
+  );
+}
+
+/**
  * Manual entry for the odd cash payment; synced accounts cover the rest. `?add=expense` or
- * `?add=income` (the ⌘K menu, from any page) opens it, then the parameter is dropped.
+ * `?add=income` (the ⌘K menu, from any page) opens it, then the parameter is dropped. Its trigger is
+ * the header's Add from lg and the centre of the bottom bar below lg (`AddTrigger`), on every screen.
  */
 export function AddEntry({ kind: initialKind, viewedMonth, ...data }: AddEntryProps) {
   const requested = useSearchParams().get("add");
@@ -69,9 +86,7 @@ export function AddEntry({ kind: initialKind, viewedMonth, ...data }: AddEntryPr
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
-        <Button size="sm" onPointerEnter={preloadForm} onFocus={preloadForm}>
-          <Plus /> Add
-        </Button>
+        <AddTrigger />
       </SheetTrigger>
       <FormSheetContent
         title={kind === "income" ? "Add income" : "Add expense"}
@@ -100,9 +115,7 @@ export function AddEntryAnywhere() {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetTrigger asChild>
-        <Button size="sm" onPointerEnter={preloadForm} onFocus={preloadForm}>
-          <Plus /> Add
-        </Button>
+        <AddTrigger />
       </SheetTrigger>
       <FormSheetContent
         title={kind === "income" ? "Add income" : "Add expense"}

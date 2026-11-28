@@ -36,17 +36,42 @@
   --input: var(--ink);
   --ring: var(--ink);
   --overlay: rgb(10 10 8 / 0.6);
+  /* The hard offset shadows' colour: ink on paper (dark mode below lg overrides it, see below). */
+  --shadow-color: var(--border);
 
-  /* Data colors (charts, asset classes, category swatches) */
-  --chart-1: #8ae500;
-  --chart-2: #0099ff;
-  --chart-3: #ff4d50;
-  --chart-4: #facc00;
-  --chart-5: #7a83ff;
-  --chart-6: #ff8a3d;
-  --chart-7: #00b3a4;
-  --chart-8: #e879f9;
-  --chart-9: #a8a29e;
+  /*
+   * Data colours: each has one job, and none borrows a colour that already means something (lime: selected and primary;
+   * green: money in, gains; red: losses, errors; amber: out of date; ink: money out). Each set is stepped for the dark
+   * surface below (lighter, a little less saturated), not flipped.
+   *  - chart-1 … chart-9: asset classes (cash, stock, …, see ASSET_CLASS_META) and other chart series. Muted tones.
+   *  - category-1 … category-14: categories (lib/finance/constants.ts maps a stored hex to its slot). 1-10 are the
+   *    colours a category can be given; 11-14 are spares for a second category of a kind with the same colour.
+   *  - The cash-flow chart draws income in --success and spending in --foreground, as lists sign money in and out.
+   */
+  --chart-1: #b9a987; /* cash: sand */
+  --chart-2: #32669a; /* stock: denim */
+  --chart-3: #417a78; /* deep sea */
+  --chart-4: #c16649; /* crypto: copper */
+  --chart-5: #7d68a2; /* ETF: dusty violet */
+  --chart-6: #cc9055; /* fund: apricot */
+  --chart-7: #818da2; /* bond: slate */
+  --chart-8: #804d51; /* real estate: rosewood */
+  --chart-9: #c0bdb8; /* other: light grey */
+
+  --category-1: #db597d; /* rose */
+  --category-2: #d2680b; /* tangerine */
+  --category-3: #db9d7b; /* peach */
+  --category-4: #67308e; /* violet */
+  --category-5: #175856; /* pine */
+  --category-6: #00a291; /* teal */
+  --category-7: #197aa9; /* sky */
+  --category-8: #716dda; /* indigo */
+  --category-9: #ac58af; /* orchid */
+  --category-10: #8e8c87; /* grey */
+  --category-11: #0a4b95; /* spare: navy */
+  --category-12: #a68dd3; /* spare: lavender */
+  --category-13: #72c0d2; /* spare: ice */
+  --category-14: #875b70; /* spare: mauve */
 
   /* Legacy neobrutalism aliases (public-site components: theme toggle, 404, back-to-top) */
   --main: var(--accent);
@@ -59,6 +84,31 @@
   --success: #3ddc84;
   --warning-text: #f5b700;
   --overlay: rgb(0 0 0 / 0.7);
+
+  --chart-1: #c8b99a;
+  --chart-2: #6a9dd1;
+  --chart-3: #76aaa7;
+  --chart-4: #e79277;
+  --chart-5: #a996cd;
+  --chart-6: #e4af7d;
+  --chart-7: #9aa5b8;
+  --chart-8: #b07c7f;
+  --chart-9: #77746f;
+
+  --category-1: #f393a8;
+  --category-2: #f6a069;
+  --category-3: #f8c4a8;
+  --category-4: #9d64cb;
+  --category-5: #4c8c8a;
+  --category-6: #43b3a3;
+  --category-7: #3db5f3;
+  --category-8: #9e9ffb;
+  --category-9: #d983dc;
+  --category-10: #a19e99;
+  --category-11: #4282d5;
+  --category-12: #d2bcfe;
+  --category-13: #95e5f8;
+  --category-14: #c37c9e;
 }
 
 @theme inline {
@@ -106,17 +156,25 @@
   --radius-base: var(--radius);
 
   /* Hard offset shadows — every shadow-* utility is brutalist */
-  --shadow-2xs: 1px 1px 0 0 var(--border);
-  --shadow-xs: 2px 2px 0 0 var(--border);
-  --shadow-sm: 3px 3px 0 0 var(--border);
-  --shadow-md: 4px 4px 0 0 var(--border);
-  --shadow-lg: 6px 6px 0 0 var(--border);
-  --shadow-xl: 8px 8px 0 0 var(--border);
+  --shadow-2xs: 1px 1px 0 0 var(--shadow-color);
+  --shadow-xs: 2px 2px 0 0 var(--shadow-color);
+  --shadow-sm: 3px 3px 0 0 var(--shadow-color);
+  --shadow-md: 4px 4px 0 0 var(--shadow-color);
+  --shadow-lg: 6px 6px 0 0 var(--shadow-color);
+  --shadow-xl: 8px 8px 0 0 var(--shadow-color);
   --shadow-shadow: var(--shadow);
 
-  /* Fonts: next/font variables live on <body>, so reference them with literal fallbacks */
-  --font-display: var(--font-head, "Archivo Black"), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-space-mono, "Space Mono"), ui-monospace, monospace;
+  /* Fonts: next/font variables live on <body>, so reference them with literal fallbacks. The peso faces
+     come first and hold only "₱" (app/layout.tsx): Space Mono's own sign is x-height and Archivo Black has
+     none, so every amount gets a full-size sign in a matching weight; every other character falls through. */
+  --font-display: var(--font-peso-heavy, "Peso Sign Heavy"), var(--font-head, "Archivo Black"), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-peso, "Peso Sign"), var(--font-space-mono, "Space Mono"), ui-monospace, monospace;
+  /* Meta text on phones (as-of dates, percentages, secondary currency): 13px. */
+  --text-meta: 0.8125rem;
+  --text-meta--line-height: 1.125rem;
+  /* A list row's title on phones, the size of its amount (`type-amount`): 15px (decision 2 of .mobile-ux/R5-SPEC.md). */
+  --text-row: 0.9375rem;
+  --text-row--line-height: 1.375rem;
   --font-weight-base: 600;
   --font-weight-heading: 800;
 
@@ -139,6 +197,115 @@
 /* Lifts fixed floating buttons above the home indicator along with the tab bar. */
 @utility mb-safe {
   margin-bottom: env(safe-area-inset-bottom);
+}
+
+/* A row that scrolls sideways (chips, section tabs) without a scrollbar track under it. */
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/*
+ * Text roles on phones (decision 5 of .mobile-ux/R3-SPEC.md, sizes from decision 2 of .mobile-ux/R5-SPEC.md), for
+ * plain elements; components use their variants (`CardDescription variant="eyebrow" | "meta"`, `TableHead`, `RowAmount`).
+ * Prefix them with `max-lg:` to keep a desktop look, e.g. `font-mono text-xs tracking-wider uppercase max-lg:type-eyebrow`;
+ * unprefixed they lose to `font-mono` or `text-sm` on the same element (those come later in the CSS), so an element that
+ * keeps a desktop face takes the role as `max-lg:type-…`. Colour stays with the element. Space Mono is for nothing but
+ * desktop labels: no figure and no label is mono on a phone.
+ *  - type-eyebrow: every label above or over figures (a hero's label, a list's "Spending" / "Income" sub-header, a table
+ *    header, a sheet's group name). Work Sans 12px semibold, capitals, tracking-wide at most; never 11px, never mono
+ *    (Space Mono's bold W fills in), and in full ink on lime.
+ *  - type-meta: what qualifies a figure (as-of dates, "not in net worth", percentages, the secondary currency under an
+ *    amount, a day's total). Work Sans 13px, sentence case; pair with text-muted-foreground.
+ *  - type-amount: a list row's amount, the first thing read on its row (decision 1 of .mobile-ux/R5-SPEC.md). Work Sans
+ *    15px semibold, tabular, in the row's ink (muted only when the line is stale or not counted): the size of the row's
+ *    title (`text-row`), its ₱ the face's own. `RowAmount` (day-header.tsx) wraps it with the original currency under it.
+ */
+@utility type-eyebrow {
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 500;
+  letter-spacing: 0.025em;
+  text-transform: uppercase;
+  /* Semibold on phones and tablets (decision 2 of .mobile-ux/R5-SPEC.md); the desktop keeps its medium. */
+  @media (width < 64rem) {
+    font-weight: 600;
+  }
+}
+
+@utility type-meta {
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+@utility type-amount {
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+ * Below lg, sticky bits sit under the app bar (56px and its 2px rule, below the notch), and on a Portfolio view under
+ * its section tabs too (44px and a 1px hairline, pinned under the bar). `top-app-bar` is the bar's own bottom edge
+ * (the tabs use it); `top-sticky` is where anything else that sticks goes (a list's day headers), so it clears
+ * whatever is pinned above it on that page. Pair them with `max-lg:sticky`.
+ */
+@utility top-app-bar {
+  top: calc(env(safe-area-inset-top) + 3.625rem);
+}
+
+@utility top-sticky {
+  top: var(--sticky-top, calc(env(safe-area-inset-top) + 3.625rem));
+}
+
+/*
+ * Phones and tablets in dark mode (decision 11 of .mobile-ux/R4-SPEC.md, decision 15 of .mobile-ux/R5-SPEC.md). The
+ * desktop keeps its look.
+ *  - Flat surfaces: no offset shadows (a mid-tone read as muddy grey slabs, cream as glowing rims); cards stand off the
+ *    page by their tone (paper-2 on paper), their outline and the hero by its lime.
+ *  - One lime, a step dimmer and still clean: every lime surface (the hero, Add, the current tab's pill, chosen chips
+ *    and segments, Save) is the brand lime a step down in lightness at the same chroma and hue (oklch 0.84 0.2 126.6,
+ *    against the brand's 0.89 0.21), not the brand lime mixed into the page (that turned olive). Ink on it reads at
+ *    11.8:1 and it stands 11.6:1 off the page.
+ *  - One outline, the brand's: every ink outline (cards, the app bar's and bottom bar's rules, buttons, chips, the
+ *    current tab's pill, Add's ring) is the ink at 75% over the card, 8.5:1 on a card and 9.3:1 on the page: plainly
+ *    the light theme's outlines, without a page of cards turning into glowing lines. Hairlines (`border-border/15`)
+ *    step back with it.
+ */
+@media (width < 64rem) {
+  .dark {
+    --shadow-color: transparent;
+    --primary: #a8e132;
+    --border: color-mix(in srgb, var(--ink) 75%, var(--paper-2));
+    --input: var(--border);
+  }
+  /* A Portfolio view pins its section tabs under the app bar: what sticks below them, and jumps to a section, clear both. */
+  main:has(> [data-slot="section-tabs"]) {
+    --sticky-top: calc(env(safe-area-inset-top) + 3.625rem + 2.8125rem);
+  }
+  html:has(main > [data-slot="section-tabs"]) {
+    scroll-padding-top: calc(env(safe-area-inset-top) + 4.5rem + 2.8125rem);
+  }
+  /* Headings ask for weight 800, which Archivo Black doesn't have, so the browser smeared a fake bold over
+     card, section and sheet titles (counters filled in, worst in dark mode). Phones draw the real face. */
+  body {
+    font-synthesis-weight: none;
+  }
+  /* Jumps to a section (and focus moves) stop below the sticky 56px app bar, not under it. */
+  html {
+    scroll-padding-top: calc(env(safe-area-inset-top) + 4.5rem);
+  }
 }
 
 @layer base {

@@ -20,13 +20,15 @@ import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
 import {
   Sheet,
+  SheetActions,
+  SheetBody,
   SheetContent,
+  SheetCorner,
   SheetDescription,
   SheetHeader,
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { initialFormState, type FormState } from "@/lib/finance/form-state";
 import { FormSnapshots, type FormView } from "./form-dirty";
@@ -35,7 +37,7 @@ import { FormSnapshots, type FormView } from "./form-dirty";
 
 const FormSheetContext = createContext<{ close: () => void; markClean: () => void } | null>(null);
 
-/** Right-side sheet hosting a form. `trigger` is any button element. */
+/** A sheet hosting a form: a bottom sheet on phones, the right-hand sheet from sm. `trigger` is any button element. */
 export function FormSheet({
   trigger,
   title,
@@ -69,26 +71,35 @@ export function FormSheet({
   );
 }
 
-/** Sheet body for controlled sheets (e.g. opened from a row menu). */
+/**
+ * Sheet body for controlled sheets (e.g. opened from a row menu). Its form's FormFooter is the Save bar,
+ * pinned to the bottom on phones. Back, Escape and ✕ close it, asking first once anything was changed.
+ */
 export function FormSheetContent({
   title,
   description,
   wide,
   onClose,
   onCloseAutoFocus,
+  menu,
   children,
 }: {
   title: string;
-  description?: string;
+  /** A line of context under the title; leave it out rather than repeat the title. */
+  description?: ReactNode;
   wide?: boolean;
   onClose: () => void;
   /** Controlled overlays without a SheetTrigger can restore their own invoking control. */
   onCloseAutoFocus?: ComponentProps<typeof SheetContent>["onCloseAutoFocus"];
+  /** Phones only: the sheet's own "…" menu beside ✕, with what a row's menu holds on a desktop (archive, delete…). */
+  menu?: ReactNode;
   children: ReactNode;
 }) {
-  // A change survives a stray click outside; Escape and the close button ask before throwing it away.
-  // Every form is snapshotted before its first interaction, so selects, toggles, date pickers and
-  // checkboxes count as changes too, not only typing.
+  // A change survives a stray click outside; Back, Escape and the close button ask before throwing it away.
+  // Every form is snapshotted right before its first interaction (a press, a key, a click, text about to
+  // go in), so selects, toggles, date pickers and checkboxes count as changes too, not only typing. Not on
+  // focus: autofocus lands while the form is still mounting, before Radix fills its selects' hidden
+  // inputs, and an untouched sheet would then ask before closing.
   const snapshots = useRef(new FormSnapshots());
   const content = useRef<HTMLDivElement>(null);
   const [confirmingClose, setConfirmingClose] = useState(false);
@@ -103,10 +114,17 @@ export function FormSheetContent({
     );
   return (
     <SheetContent
-      ref={content}
+      ref={(node) => {
+        content.current = node;
+        if (!node) return;
+        // Text can arrive without a key event (on-screen keyboards, autofill): snapshot just before it lands.
+        node.addEventListener("beforeinput", remember, true);
+        return () => node.removeEventListener("beforeinput", remember, true);
+      }}
+      side="auto"
+      {...(description ? {} : { "aria-describedby": undefined })}
       onPointerDownCapture={remember}
       onKeyDownCapture={remember}
-      onFocusCapture={remember}
       className={wide ? "sm:max-w-2xl" : undefined}
       onInteractOutside={(event) => {
         if (hasTyped()) event.preventDefault();
@@ -117,7 +135,17 @@ export function FormSheetContent({
         setConfirmingClose(true);
       }}
       onClickCapture={(event) => {
-        if (!hasTyped() || !(event.target as Element).closest('[data-slot="sheet-close"]')) return;
+        remember();
+        const target = event.target as Element;
+        // A link to another page (an alert's account, say) closes the sheet as it navigates.
+        const link = target.closest<HTMLAnchorElement>("a[href]");
+        if (link && !link.target && !event.metaKey && !event.ctrlKey && !event.shiftKey && leavesPage(link)) {
+          onClose();
+          return;
+        }
+        // Only this sheet's own ✕ (not one in a sheet opened from it, like a category list).
+        const close = target.closest('[data-slot="sheet-close"]');
+        if (!close || close.closest('[data-slot="sheet-content"]') !== content.current || !hasTyped()) return;
         event.preventDefault();
         event.stopPropagation();
         setConfirmingClose(true);
@@ -129,16 +157,24 @@ export function FormSheetContent({
     >
       <SheetHeader>
         <SheetTitle>{title}</SheetTitle>
-        <SheetDescription>{description ?? title}</SheetDescription>
+        {description && <SheetDescription>{description}</SheetDescription>}
       </SheetHeader>
       {/* The house scrollbar (shows on hover), like the dashboard panels. */}
-      <ScrollArea className="min-h-0 flex-1">
-        <div className="px-4 pb-8">
-          <FormSheetContext.Provider value={{ close: onClose, markClean: () => snapshots.current.reset(forms()) }}>{children}</FormSheetContext.Provider>
-        </div>
-      </ScrollArea>
+      <SheetBody>
+        <FormSheetContext.Provider value={{ close: onClose, markClean: () => snapshots.current.reset(forms()) }}>{children}</FormSheetContext.Provider>
+      </SheetBody>
+      {menu && <SheetCorner>{menu}</SheetCorner>}
       <AlertDialog open={confirmingClose} onOpenChange={setConfirmingClose}>
-        <AlertDialogContent>
+        {/*
+          Focus starts on the question itself (read out with its title), not on "Keep editing": a button that opens
+          focused wears its heavy keyboard ring and looks like a different kind of button. Tab reaches both answers.
+        */}
+        <AlertDialogContent
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            (event.currentTarget as HTMLElement | null)?.focus?.();
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>Discard your changes?</AlertDialogTitle>
             <AlertDialogDescription>Nothing has been saved yet.</AlertDialogDescription>
@@ -161,6 +197,13 @@ export function FormSheetContent({
       </AlertDialog>
     </SheetContent>
   );
+}
+
+/** An internal link to a different page (not this one, not a new tab or a download). */
+function leavesPage(link: HTMLAnchorElement) {
+  if (link.hasAttribute("download")) return false;
+  const url = new URL(link.href, window.location.href);
+  return url.origin === window.location.origin && (url.pathname !== window.location.pathname || url.search !== window.location.search);
 }
 
 type Undo = () => Promise<FormState>;
@@ -289,10 +332,13 @@ export function FormField({
   );
 }
 
-/** Submit row. Success is announced by a toast (the sheet closes), so only errors show here. */
+/**
+ * Submit row. Success is announced by a toast (the sheet closes), so only errors show here. In a sheet on a
+ * phone it is the Save bar pinned to the bottom (SheetActions), so the main action is always in view.
+ */
 export function FormFooter({ state, pending, children, secondary }: { state: FormState; pending: boolean; children: ReactNode; secondary?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center justify-end gap-3 sm:col-span-2">
+    <SheetActions className="sm:col-span-2">
       {state.message && !state.ok && (
         <p role="status" className="mr-auto text-sm text-destructive">
           {state.message}
@@ -303,6 +349,6 @@ export function FormFooter({ state, pending, children, secondary }: { state: For
         {pending && <Spinner />}
         {children}
       </Button>
-    </div>
+    </SheetActions>
   );
 }

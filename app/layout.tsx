@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Archivo_Black, Work_Sans, Space_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import { ThemeProvider } from "@/components/theme-provider";
 import "./globals.css";
 
@@ -21,6 +22,30 @@ const spaceMono = Space_Mono({
   weight: ["400", "700"],
   variable: "--font-space-mono",
   display: "swap",
+});
+
+/*
+ * The peso sign alone (U+20B1), cut from Work Sans (SIL OFL). Space Mono's own ₱ is drawn at x-height and
+ * Archivo Black has none (a light system glyph stood in), so amounts showed a small, faint sign beside full
+ * digits. These faces come first in the mono and display stacks (globals.css) and cover only that character:
+ * `pesoSign` follows the text's weight, `pesoSignHeavy` is a heavy cut that matches Archivo Black's digits.
+ */
+const pesoSign = localFont({
+  src: "./fonts/peso-sign.woff2",
+  weight: "100 900",
+  variable: "--font-peso",
+  display: "swap",
+  adjustFontFallback: false,
+  declarations: [{ prop: "unicode-range", value: "U+20B1" }],
+});
+
+const pesoSignHeavy = localFont({
+  src: "./fonts/peso-sign-heavy.woff2",
+  weight: "100 900",
+  variable: "--font-peso-heavy",
+  display: "swap",
+  adjustFontFallback: false,
+  declarations: [{ prop: "unicode-range", value: "U+20B1" }],
 });
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://bnetpineda.dev";
@@ -146,7 +171,7 @@ export default function RootLayout({
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
         />
       </head>
-      <body className={`${archivoBlack.variable} ${workSans.variable} ${spaceMono.variable}`}>
+      <body className={`${archivoBlack.variable} ${workSans.variable} ${spaceMono.variable} ${pesoSign.variable} ${pesoSignHeavy.variable}`}>
         <ThemeProvider>{children}</ThemeProvider>
       </body>
     </html>

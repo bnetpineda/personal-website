@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ENTRY_KINDS, ENTRY_STATUSES } from "@/lib/finance/imports/types";
-import { TERMS, entryKindLabel, entryStatusLabel, staleLabel } from "./labels";
+import { BANK_FILING_WORDS, TERMS, entryKindLabel, entryStatusLabel, needsStatements, staleLabel } from "./labels";
 
 describe("shared admin wording", () => {
   test("every stored kind and status has plain words, never the raw value", () => {
@@ -24,5 +24,16 @@ describe("shared admin wording", () => {
   test("a stale hand-entered value has one name per kind on every page", () => {
     expect(staleLabel("holding")).toBe("Value due");
     expect(staleLabel("debt")).toBe("Balance due");
+  });
+});
+
+describe("plain words for statements and bank lines", () => {
+  test("a figure that waits on statements names them", () => {
+    expect(needsStatements(["Bank A"])).toBe("Needs the Bank A statement");
+    expect(needsStatements(["Bank A", "Bank B", "Bank C"])).toBe("Needs the Bank A, Bank B and Bank C statements");
+  });
+
+  test("no bank line is filed under a page that isn't in the navigation", () => {
+    for (const words of Object.values(BANK_FILING_WORDS)) expect(words).not.toMatch(/transactions|AI/i);
   });
 });

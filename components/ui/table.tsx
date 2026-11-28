@@ -64,12 +64,16 @@ function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
   )
 }
 
+/**
+ * A column header: bold mono capitals from lg; on phones the eyebrow every label over figures has (Work Sans 12px
+ * semibold capitals, decision 2 of .mobile-ux/R5-SPEC.md). A table's figures on phones are `type-amount` cells.
+ */
 function TableHead({ className, ...props }: React.ComponentProps<"th">) {
   return (
     <th
       data-slot="table-head"
       className={cn(
-        "h-10 px-3 text-left align-middle font-mono text-[11px] font-bold tracking-wider whitespace-nowrap text-muted-foreground uppercase [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
+        "h-10 px-3 text-left align-middle font-mono text-[11px] font-bold tracking-wider whitespace-nowrap text-muted-foreground uppercase max-lg:type-eyebrow [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]",
         className
       )}
       {...props}

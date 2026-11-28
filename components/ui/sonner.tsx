@@ -1,5 +1,6 @@
 "use client"
 
+import { useSyncExternalStore } from "react"
 import {
   CircleCheckIcon,
   InfoIcon,
@@ -11,18 +12,31 @@ import { Toaster as Sonner, type ToasterProps } from "sonner"
 
 import { useTheme } from "@/components/theme-provider"
 
+const WIDE = "(min-width: 64rem)"
+const subscribeWide = (onChange: () => void) => {
+  const query = window.matchMedia(WIDE)
+  query.addEventListener("change", onChange)
+  return () => query.removeEventListener("change", onChange)
+}
+const isWide = () => window.matchMedia(WIDE).matches
+
 /**
- * Toasts (sonner) in the house style. Sits just under the sticky header so it never
- * covers the phone tab bar or the floating add button.
+ * Toasts (sonner) in the house style. From lg they sit just under the sticky header; below lg they
+ * rise from the bottom, in thumb reach for Undo, clear of the bottom bar (4rem) and of Add's circle
+ * rising above its middle (about 1.25rem), so neither is ever covered.
  */
 const Toaster = ({ ...props }: ToasterProps) => {
   const { resolvedTheme } = useTheme()
-  const offset = { top: "calc(env(safe-area-inset-top) + 72px)" }
+  // The server renders the wide layout; phones switch right after hydration, before any toast shows.
+  const wide = useSyncExternalStore(subscribeWide, isWide, () => true)
+  const offset = wide
+    ? { top: "calc(env(safe-area-inset-top) + 72px)" }
+    : { bottom: "calc(env(safe-area-inset-bottom) + 6rem)" }
 
   return (
     <Sonner
       theme={resolvedTheme}
-      position="top-center"
+      position={wide ? "top-center" : "bottom-center"}
       offset={offset}
       mobileOffset={{ ...offset, left: "16px", right: "16px" }}
       icons={{

@@ -30,7 +30,8 @@ switch automatically with the `.dark` class. Never use raw colors (`bg-red-500`,
 | `chart-1 … chart-9` | data series, asset classes, category palette | fixed hues |
 
 - **Active states are always `bg-primary text-primary-foreground`** (lime + ink) — readable in both
-  themes. Never pair `bg-foreground`/`bg-ink` with inherited text color.
+  themes. Never pair `bg-foreground`/`bg-ink` with inherited text color. Lime alone is ~1.2:1 on cream, so a
+  state indicator also carries an ink edge, a check or weight (§5 Phones).
 - **Radius**: `rounded-sm` 6px · `rounded-md` 10px (controls) · `rounded-lg` 14px (cards) ·
   `rounded-full` (badges, bars).
 - **Shadows are hard offsets**: `shadow-xs` 2px · `shadow-sm` 3px (buttons) · `shadow-md` 4px
@@ -38,7 +39,10 @@ switch automatically with the `.dark` class. Never use raw colors (`bg-red-500`,
 - **Borders**: components use `border-2 border-border`.
 - **Type**: `font-display` (Archivo Black — titles, buttons, big numbers; uppercase) ·
   `font-sans` (Work Sans — body) · `font-mono` (Space Mono — labels, eyebrows, numbers in tables;
-  uppercase + `tracking-wider` for labels). Use `tabular-nums` for amounts.
+  uppercase + `tracking-wider` for labels). Use `tabular-nums` for amounts. Below `lg` the roles are
+  `type-eyebrow`, `type-meta`, `type-amount` and `text-row` instead (§5 Phones). Both stacks start with a
+  ₱-only face cut from Work Sans (`app/fonts/`), so every amount has a full-size peso sign; signs are a true
+  minus or plus set apart from the ₱ (`typesetSign`).
 - Custom utilities live in `globals.css` as `@utility`: `pb-safe` / `mb-safe` (bottom edges and
   floating buttons clear the iOS home indicator; admin `<main>` uses `mb-safe`, there is no footer) and `pt-safe`
   (sticky headers clear the notch). They only take effect because `app/admin/layout.tsx` sets
@@ -68,7 +72,7 @@ Use the component that fits; don't rebuild it from `div`s.
 | Feedback after an action | Toast — `notify(state, undo?)` from `app/admin/_components/form.tsx` (sonner `Toaster`, mounted once in `Shell`) |
 | Keyboard hint | `Kbd` |
 | Checkbox | `Checkbox` inside `Field orientation="horizontal"` |
-| Create / edit forms | `Sheet` (right side) — `FormSheet` in admin |
+| Create / edit forms | `Sheet` — `FormSheet` in admin: `side="auto"` is a bottom sheet below `sm` (handle, ≤ 92svh, `SheetBody` scrolls, `FormFooter` / `SheetActions` pin Save) and the right-side sheet from `sm` |
 | Empty / zero state | `Empty` (`EmptyHeader`, `EmptyTitle`, `EmptyDescription`); `size="sm"` (or `EmptyState size="sm"`) inside dense panels |
 | Notices | `Alert` — `default warning destructive` |
 | Loading | `Skeleton`, `Spinner` |
@@ -79,7 +83,14 @@ Use the component that fits; don't rebuild it from `div`s.
 | Explanation + fix next to a marker | `Popover` (e.g. `CoverageBadge`) |
 | The small print behind a page | `InfoNote` (a labelled `Popover`), not a paragraph on the page |
 | An account's state | `connectionStatus`: one vocabulary (Sync failed, History failed, Out of date, Up to date, Paused, Syncing) on every page |
-| Main navigation | `SideNav` (rail, `lg` up) / `BottomNav` (below `lg`), both from `NAV_DESTINATIONS`; Portfolio's four views (Holdings, Earnings, History, Goals) use `PortfolioSections` |
+| Main navigation | `SideNav` (rail, `lg` up) / `BottomNav` (below `lg`: Overview · Portfolio · Add · Recurring · Accounts), both from `NAV_DESTINATIONS`; More (⋯) in the phone app bar; Portfolio's four views (Holdings, Earnings, History, Goals) use `PortfolioSections`, pinned under the app bar on phones |
+| A route that matters on a phone | `RowLink` / `RowButton` (48px row with a chevron), never a bare text link |
+| A row's meta line | `MetaList` (fragments never leave a dangling "·") |
+| A list row's amount | `RowAmount` + `FlowAmount` (pesos at the recorded rate, original currency beneath) |
+| A figure we don't have | `NoFigure` (a muted dash, the reason in the line below; never a zero) |
+| Search a list | `SearchField` inside `<form role="search">` |
+| A dated list | `DayHeader` (`count` hides a one-entry total on phones), `ListCard` (`variant="page"` for long feeds) |
+| An account's state, anywhere | `StatusLabel` / `StatusButton` / `StatusLine` (tier from `statusTier`) |
 | Charts (trend, allocation, sparkline, tile mini bars) | `ChartContainer` + Recharts; series colors from `ChartConfig` (`var(--chart-N)`), per-row data colors via `<Cell fill>` |
 
 Admin-specific compositions live in `app/admin/_components` (`PageHeader`, `InfoNote`, `StatCards`, `Panel`
@@ -170,7 +181,8 @@ components without re-applying these (`--overwrite` replaces the house style).
   merchant rules live on `/admin/categories`, opened from the By category panel's Manage categories button
   (and ⌘K), with Budgets beside it on the Overview; backup, restore, Sign out everywhere and Log out sit in
   the account menu (`AccountMenu`: the rail's bottom on desktop, More on phones). Old `/admin/settings`
-  links redirect to Categories. Every page has Add in its header, opening in
+  links redirect to Categories. Every page has Add (in the header from `lg`; the bottom bar's raised centre
+  item below it — the same element, never floating over figures), opening in
   place: the Overview preloads its data, other pages fetch it when opened (`AddEntryAnywhere`, and `NeedsYouAnywhere` for Needs you).
 - **Quiet by default**: the headline tiles keep the hard border and offset shadow; panels are
   `Card variant="quiet"` (via `Panel fill`). Things that need a decision live behind the header's
@@ -220,7 +232,48 @@ components without re-applying these (`--overwrite` replaces the house style).
   Mobile navigation stays visible; secondary utilities sit in More.
 - **Dark mode**: never hard-code light/dark values in app code — tokens flip automatically.
 
-## 5. Usability score
+## 5. Phones (below `lg`)
+
+The phone UI was rebuilt for a Pixel 10 (412px) against §7's mobile score. Desktop keeps its tuned layout;
+phone rules are scoped with `max-lg:` / `max-sm:` (or a phone version beside the desktop one with `lg:hidden`).
+
+- **Frame**: a 56px sticky app bar on every page (title from `pageFrame()` in `nav.ts`, a back arrow on
+  sub-pages; right side Needs you · Search · More). Bottom bar with Add as its raised centre item. More is a
+  bottom sheet: Categories and rules, Tax estimate, Hide amounts and Dark theme (menu checkbox rows),
+  backup and sign-out. Every page lights a parent tab: Portfolio's views → Portfolio, Categories → Overview,
+  Bank activity → Accounts, Tax → Recurring.
+- **Lime** has three jobs: the screen's primary action, the selected state (with an ink edge or a check —
+  never lime alone), and one hero card per page. Page titles are ink type, never stickers.
+- **Controls, one per job**: view switch = `ToggleGroup` (spacing 0) or `SegmentedLinks`, equal segments, a
+  check on the chosen one; filters = chips (`FilterLinks`, `Button variant="chip"`) in one scrolling row, or a
+  Filters sheet with removable chips; section tabs = `Button variant="tab"`; secondary action = `outline`,
+  named for what it adds ("New goal"); text link = ink with an ink underline in light mode.
+- **Spacing**: 16px page padding, 16px between cards, 16px card inset, 16px header → content, 4px title →
+  subtitle. Hard offset shadows only on the hero, primary buttons and Add; none in dark mode on phones.
+- **Type**: row titles and row amounts 15px (`text-row`, `type-amount`: Work Sans semibold, tabular, ink);
+  meta 13px (`type-meta`); labels `type-eyebrow` (Work Sans 12px semibold capitals). No 11px mono capitals.
+- **Money**: recorded money keeps centavos (entries, month totals, account balances); estimates and
+  today's-price conversions are whole pesos (`Money whole`), "≈" only on headline estimates (`Money estimate`),
+  never compact "K" figures on phones. Lists: `tone="flow"` (in green with +, out ink); `tone="pl"` for gains
+  and losses only; `tone="muted"` for lines left out of totals. Deposits and transfers are ink, never green.
+- **Lists**: a clean title (`displayTitle`; the raw text stays in the entry's sheet as "Bank description"),
+  pesos first, meta "category · account"; a mark only when a row needs you ("Needs review"). Long feeds
+  (History, Bank activity, search) are full-bleed with sticky day headers; previews stay in cards.
+- **Sheets**: bottom sheets with Save pinned; Android Back closes the top sheet or dialog without leaving the
+  page (`overlay-history.ts`); a trigger handed to an `asChild` sheet/popover trigger is built in a client
+  component (a server-made one can arrive late in a large streamed page and the view fails to load).
+- **Overview**: app bar "Overview"; hero "Net worth · today"; the month card is the month's own header (the
+  "Choose month" button and ‹ ›), "so far" while statements are missing, and "See <month> so far" when the
+  page opened on an earlier month; then lighter open sections: By category, an Activity preview (Search opens
+  a focused field; "All activity"), Cash flow (income and spending rows on their own scales, partial months
+  hatched), AI feedback (says when it was written and from what).
+- **Charts** draw only what the data supports: straight lines between saved days, broken across gaps of a
+  week or more, the real span named, no projection from a short or jumpy window, and no chart whose own
+  caption says it's wrong (`chart-span.ts`).
+- **Small print**: page help is the row that ends the page; card help is an `InfoNote variant="icon"` at
+  the card's top right (44px), a popover from `sm` and a bottom sheet below.
+
+## 6. Usability score
 
 `bun run ux:score` reports how much of a hassle the admin is, out of 10, from numbers measured in the
 real UI rather than marked by hand: actions per task against a budget (3), finding things (1.5),
@@ -244,3 +297,23 @@ It measures effort and wording, not feelings: it can't replace real-device testi
 
 `ux-scorecard.json` (`bun run ux:trust`) is the older hand-recorded council review of data clarity and
 accessibility, kept for its evidence. Its build-specific notes predate the visible navigation.
+
+## 7. Mobile score (Pixel 10)
+
+`bun run ux:mobile` scores the admin on a phone out of 10, and the overall is the lower of two halves:
+
+- **Measured** — `bun run ux:mobile:probe -- --base=<admin>` drives the real UI in an emulated Pixel 10
+  (412x915, 2.625 DPR, touch) and writes `mobile-ux.json`: layout (sideways scroll, clipped tables, wrapped
+  controls, overlaps), touch (≥ 44/48px targets, crowding, sheet ergonomics), readability (text under 12px,
+  mono prose, contrast in light and dark), visual calm (hard shadows and boxes per screen, where content starts,
+  bar height), 15 phone tasks against tap budgets plus checks (Back closes a sheet, focus returns, half-filled
+  sheets survive a tap outside), and stability/speed (layout shift; tab switches, production builds only).
+  It never writes data. `--pages=…` runs a quick partial check without touching `mobile-ux.json`.
+- **Judged** — a panel of five independent judges (fresh agents or people, never the ones who made the
+  change) rates the probe's screenshots with `scripts/mobile-ux-judge.md`; `--record-panel=<dir>` writes
+  `mobile-ux.panel.json`. The median counts and one judge under 8 blocks acceptance. One panel per source.
+
+Acceptance needs both at 9 or more, every measured area at 70%, and a production measurement. Screenshots
+go to `.mobile-ux/`; they, `mobile-ux.json` and `mobile-ux.panel.json` stay local (git-ignored: they describe real
+finances). It measures and samples opinions; it can't replace
+using the app on the phone.

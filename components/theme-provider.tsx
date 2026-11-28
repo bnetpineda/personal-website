@@ -43,6 +43,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       root.classList.remove("light", "dark");
       root.classList.add(newTheme);
       setResolvedTheme(newTheme);
+      // The installed app's status bar takes the page's paper colour in the theme in use, not only the
+      // system's (theme-color metas are per prefers-color-scheme, which a chosen theme can differ from).
+      const paper = getComputedStyle(root).getPropertyValue("--paper").trim();
+      if (paper) for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) meta.content = paper;
     };
 
     if (theme === "system") {

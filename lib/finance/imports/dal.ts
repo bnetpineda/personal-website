@@ -55,20 +55,46 @@ export async function getInvestmentFlows(since?: string) {
 }
 
 export const BANK_ACTIVITY_PAGE = 50;
-export type BankActivityFilter = "all" | BankFiling;
+/** How each line was filed, or "review": the lines AI filed without being sure (any filing). */
+export type BankActivityFilter = "all" | BankFiling | "review";
+
+/** The confidence at the end of an AI reason, "… (54% likely)" (as `filingReason` reads it on the page). */
+const LIKELY_PATTERN = "\\((\\d{1,3})% likely\\)\\s*$";
+
+/**
+ * A bank line worth a second look: AI filed it and said it was under `below` percent sure (the page's `CHECK_BELOW`,
+ * passed in so lib doesn't reach into the app). The same test as `needsCheck`, in SQL, so it can filter and count.
+ */
+function needsReview(below: number) {
+  const e = importedEntries;
+  return sql`${e.categorizedBy} = 'ai' and (substring(${e.aiReason} from ${LIKELY_PATTERN}))::int < ${below}`;
+}
+
+/** How many bank lines need a second look (every bank, no search): Accounts' "Bank activity" row says so. Read only. */
+export async function getBankReviewCount(reviewBelow: number): Promise<number> {
+  await requireAdmin();
+  const e = importedEntries;
+  const [row] = await getDb().select({ total: count() }).from(e).where(and(inArray(e.provider, [...BANK_PROVIDERS]), needsReview(reviewBelow)));
+  return row?.total ?? 0;
+}
 
 /**
  * Every bank import (Wise, MariBank, GoTyme) with how it was filed and why, newest first: posted ones
  * and the ones that never reached Transactions (transfers, ignored, a twin of something logged).
  * Each row carries its transfer partner, when it has one.
  */
-export async function getBankActivity({ provider, filter, q, page }: { provider: "all" | "wise" | "maribank" | "gotyme"; filter: BankActivityFilter; q: string; page: number }) {
+export async function getBankActivity({ provider, filter, q, page, reviewBelow }: {
+  provider: "all" | "wise" | "maribank" | "gotyme"; filter: BankActivityFilter; q: string; page: number;
+  /** Lines AI filed under this many percent sure "need review" (the page's `CHECK_BELOW`). */
+  reviewBelow: number;
+}) {
   await requireAdmin();
   const db = getDb(), e = importedEntries;
   const partner = alias(importedEntries, "partner");
   const duplicate = sql`${e.status} = 'ignored' and ${e.aiReason} like ${`${DUPLICATE_REASON}%`}`;
+  const review = needsReview(reviewBelow);
   const filed = {
-    all: undefined, duplicate,
+    all: undefined, duplicate, review,
     ignored: sql`${e.status} = 'ignored' and not (${duplicate})`,
     investment: eq(e.status, "reviewed"),
     posted: eq(e.status, "posted"), transfer: eq(e.status, "transfer"), pending: eq(e.status, "pending"),
@@ -76,20 +102,22 @@ export async function getBankActivity({ provider, filter, q, page }: { provider:
   const base = and(provider === "all" ? inArray(e.provider, [...BANK_PROVIDERS]) : eq(e.provider, provider),
     q ? ilike(e.description, `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`) : undefined);
   const where = and(base, filed);
-  const [entries, [totals], counts] = await Promise.all([
+  const [entries, [totals], counts, [reviews]] = await Promise.all([
     db.select({ entry: e, category: categories.name, partner: { id: partner.id, provider: partner.provider, description: partner.description, occurredOn: partner.occurredOn } })
       .from(e).leftJoin(categories, eq(categories.id, e.categoryId))
       .leftJoin(partner, and(eq(partner.transferId, e.transferId), ne(partner.id, e.id)))
       .where(where).orderBy(desc(e.occurredOn), desc(e.createdAt), asc(e.id)).limit(BANK_ACTIVITY_PAGE).offset(page * BANK_ACTIVITY_PAGE),
     db.select({ total: count() }).from(e).where(where),
     db.select({ status: e.status, duplicate: sql<boolean>`coalesce(${duplicate}, false)`, total: count() }).from(e).where(base).groupBy(e.status, sql`2`),
+    db.select({ total: count() }).from(e).where(and(base, review)),
   ]);
   const byFiling = new Map<BankFiling, number>();
   for (const c of counts) {
     const key = bankFiling({ status: c.status, aiReason: c.duplicate ? DUPLICATE_REASON : null });
     byFiling.set(key, (byFiling.get(key) ?? 0) + c.total);
   }
-  return { entries: entries.map((r) => ({ ...r.entry, category: r.category, partner: r.partner?.id ? r.partner : null })), total: totals.total, counts: byFiling };
+  // The lines that need a second look, in the same bank and search: the review filter's count.
+  return { entries: entries.map((r) => ({ ...r.entry, category: r.category, partner: r.partner?.id ? r.partner : null })), total: totals.total, counts: byFiling, review: reviews?.total ?? 0 };
 }
 
 export async function getInvestmentHistory(provider: "binance" | "ibkr" | "hyperliquid" | "all", page: number, q = "", kinds: readonly EntryKind[] = []) {

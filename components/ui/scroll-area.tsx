@@ -9,12 +9,16 @@ import { ScrollArea as ScrollAreaPrimitive } from "radix-ui"
  * instead of the browser's own track. Give it a height (or let a flex/grid parent bound it).
  * Radix wraps the content in `display: table`, which would stop `truncate`/`line-clamp` from
  * working inside, so the content wrapper is switched back to a block.
+ * `flowBelowLg`: a region that only needs to scroll in a wide layout (the Overview's one-screen panels) lets its
+ * content flow with the page below lg, so it never traps what sticks inside it (a list's day headers stay under the
+ * app bar as the page scrolls, not inside a box that never scrolls).
  */
 function ScrollArea({
   className,
   children,
+  flowBelowLg = false,
   ...props
-}: React.ComponentProps<typeof ScrollAreaPrimitive.Root>) {
+}: React.ComponentProps<typeof ScrollAreaPrimitive.Root> & { flowBelowLg?: boolean }) {
   return (
     <ScrollAreaPrimitive.Root
       data-slot="scroll-area"
@@ -23,7 +27,11 @@ function ScrollArea({
     >
       <ScrollAreaPrimitive.Viewport
         data-slot="scroll-area-viewport"
-        className="isolate size-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 [&>div]:block!"
+        className={cn(
+          "isolate size-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1 [&>div]:block!",
+          // Radix sets the viewport's overflow inline; below lg it gives way, so the page is the scroller.
+          flowBelowLg && "max-lg:overflow-visible!"
+        )}
       >
         {children}
       </ScrollAreaPrimitive.Viewport>

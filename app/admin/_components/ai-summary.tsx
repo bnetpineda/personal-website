@@ -4,7 +4,7 @@ import { useTransition } from "react";
 import { ArrowRight, CircleCheck, Info, OctagonAlert, RefreshCw, Sparkles, TriangleAlert } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Popover, PopoverContent, PopoverHeader, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
+import { InfoPopover } from "@/components/ui/info-popover";
 import { Spinner } from "@/components/ui/spinner";
 import type { FinanceSummary } from "@/lib/finance/ai-summary";
 import { refreshAiSummary } from "../_actions/ai-summary";
@@ -49,43 +49,49 @@ function RefreshButton({ label }: { label: string }) {
 
 /**
  * Under the cash-flow chart: what an AI coach makes of the numbers, written from totals only (no payees or
- * notes). It refreshes on demand and with the daily sync when the numbers changed; the time says how old it is.
+ * notes). It refreshes on demand and with the daily sync when the numbers changed. It says when it was written and
+ * from what (that day's totals, rounded, for the accounts in net worth), so a figure in it that differs from one on
+ * screen today can be squared: Portfolio counts every connected account, and balances move after it's written.
  */
-export function AiSummaryPanel({ summary, updated, model, configured, className }: {
+export function AiSummaryPanel({ summary, written, updated, model, configured, className }: {
   summary: FinanceSummary | null;
-  /** "Updated 3 h ago", made on the server so it can't differ after hydration. */
+  /** When it was written, in Manila time ("Nov 28, 6:02 AM"), made on the server so it can't differ after hydration. */
+  written: string | null;
+  /** How long ago ("3 h ago"), likewise. */
   updated: string | null;
   model: string | null;
   configured: boolean;
   className?: string;
 }) {
-  // An icon in the header, not a line in the body: the panel fits without scrolling.
+  // An icon in the header, not a line in the body: the panel fits without scrolling. A popover from sm; on phones
+  // the small print opens in a bottom sheet, like every ⓘ (the icon's target is 44px on a touchscreen), at the top
+  // right of the section's header like every ⓘ (Refresh moves to the end of the section there).
   const about = (
-    <Popover>
-      <PopoverTrigger asChild>
+    <InfoPopover
+      title="How this feedback is made"
+      align="end"
+      trigger={
         <Button variant="ghost" size="icon-sm" touch aria-label="About AI feedback">
           <Info />
         </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-80">
-        <PopoverHeader>
-          <PopoverTitle>How this feedback is made</PopoverTitle>
-        </PopoverHeader>
-        <div className="mt-3 flex flex-col gap-2 text-sm">
-          <p>An AI model{model ? ` (${model})` : ""} reads your totals through the Vercel AI Gateway: net worth, debts, monthly income and spending, category totals, budgets and goals. Payee names, descriptions and notes are never sent.</p>
-          <p>It updates with the daily sync when your numbers change, or when you press Refresh. It can be wrong, and it isn&apos;t professional financial advice.</p>
-        </div>
-      </PopoverContent>
-    </Popover>
+      }
+    >
+      <p>An AI model{model ? ` (${model})` : ""} reads your totals through the Vercel AI Gateway: net worth, debts, monthly income and spending, category totals, budgets and goals. Payee names, descriptions and notes are never sent.</p>
+      <p>It counts the accounts in net worth only, at the balances of the day it was written, and rounds what it quotes. So its cash or its split between stocks and crypto can differ from Portfolio, which counts every connected account, and from today&apos;s figures once balances move.</p>
+      <p>It updates with the daily sync when your numbers change, or when you press Refresh. It can be wrong, and it isn&apos;t professional financial advice.</p>
+    </InfoPopover>
   );
+  const refresh = configured && <RefreshButton label={summary ? "Refresh AI feedback" : "Get feedback"} />;
   return (
     // Quiet like the other dashboard panels, but sized to its content: it is short by design and never scrolls.
+    // Below lg an open section, like the rest under the month card.
     <Panel
       fill
+      flat
       scroll={false}
       id="ai-feedback"
       title={<span className="flex items-center gap-2"><Sparkles aria-hidden className="size-4" /> AI feedback</span>}
-      action={<>{about}{configured && <RefreshButton label={summary ? "Refresh AI feedback" : "Get feedback"} />}</>}
+      action={<>{refresh && <span className="contents max-sm:hidden">{refresh}</span>}{about}</>}
       className={className}
     >
       {!configured ? (
@@ -111,7 +117,7 @@ export function AiSummaryPanel({ summary, updated, model, configured, className 
           </ul>
           {summary.actions.length > 0 && (
             <section aria-label="Do next" className="flex flex-col gap-1">
-              <h3 className="font-mono text-xs font-bold tracking-wider text-muted-foreground uppercase">Do next</h3>
+              <h3 className="font-mono text-xs font-bold tracking-wider text-muted-foreground uppercase max-lg:type-eyebrow">Do next</h3>
               <ul className="flex flex-col gap-1 text-sm font-medium">
                 {summary.actions.map((action) => (
                   <li key={action} className="flex items-start gap-2">
@@ -122,12 +128,16 @@ export function AiSummaryPanel({ summary, updated, model, configured, className 
               </ul>
             </section>
           )}
-          <p className="text-xs text-muted-foreground">
-            {updated ?? "Updated"} · totals only
+          <p className="text-xs text-muted-foreground max-lg:type-meta">
+            {/* Phones: when, to the minute, and from what; from sm the dashboard's short line (the rest is behind the ⓘ). */}
+            <span className="sm:hidden">Written {written ?? updated} · from that day&apos;s totals, rounded, for the accounts in net worth</span>
+            <span title={written ?? undefined} className="max-sm:hidden">Written {updated ?? written} · totals only</span>
             {summary.caveat && <> · <Private text={summary.caveat} /></>}
           </p>
         </div>
       )}
+      {/* Phones: Refresh at the end of the section, under what it refreshes, so the header keeps its ⓘ top right. */}
+      {refresh && <div className="mt-3 -ml-2.5 flex sm:hidden">{refresh}</div>}
     </Panel>
   );
 }

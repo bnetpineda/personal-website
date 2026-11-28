@@ -13,6 +13,12 @@
 # testing
 /coverage
 
+# Pixel 10 probe screenshots: they show real figures (scripts/mobile-ux-probe.ts)
+/.mobile-ux/
+# Its measurements and judge panels describe real finances: they stay on the machine that took them
+/mobile-ux.json
+/mobile-ux.panel.json
+
 # next.js
 /.next/
 /out/
@@ -46,3 +52,4 @@ next-env.d.ts
 !DESIGN.md
 !docs/account-connections.md
 !scripts/admin-usability-cold-test.md
+!scripts/mobile-ux-judge.md

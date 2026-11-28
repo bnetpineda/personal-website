@@ -9,7 +9,7 @@ export default function OverviewError({ error, retry }: { error: Error & { diges
     <>
       <AdminHeader wide />
       <main id="main-content" className="mx-auto mb-safe flex w-full max-w-screen-2xl flex-1 flex-col px-4 py-8">
-        <ErrorState error={error} retry={retry} />
+        <ErrorState error={error} retry={retry} title="Couldn't load the Overview" />
       </main>
     </>
   );

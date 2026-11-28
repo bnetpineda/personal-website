@@ -2,9 +2,9 @@
 export const PRIVACY_COOKIE = "adm_private";
 
 /**
- * The admin's main destinations, always visible (side rail on wide screens, bottom bar below that).
- * Categories is reached from the Overview's By category panel and ⌘K; backup and sign-in from the
- * account menu.
+ * The admin's main destinations, always visible (side rail on wide screens, bottom bar below that, with
+ * Add raised in its middle). Categories is reached from the Overview's By category panel, ⌘K and More
+ * (the app bar's ⋯ on phones); backup and sign-in from the account menu (More on phones).
  */
 export const NAV_DESTINATIONS = [
   { href: "/admin", label: "Overview" },
@@ -13,7 +13,7 @@ export const NAV_DESTINATIONS = [
   { href: "/admin/connections", label: "Accounts" },
 ] as const;
 
-/** Pages needed a few times a year, so they sit in the account menu (the phone's More menu) and ⌘K, not the bar. */
+/** Pages needed a few times a year, so they sit in the account menu (the phone's More) and ⌘K, not the bar. */
 export const SECONDARY_DESTINATIONS = [
   { href: "/admin/tax", label: "Tax estimate" },
 ] as const;
@@ -26,15 +26,54 @@ export const PORTFOLIO_SECTIONS = [
 ] as const;
 
 /**
- * Earnings, History and Goals are part of Portfolio; Categories is opened from the Overview, so it
- * lights the Overview. `exact` asks whether the destination is the page itself (aria-current="page").
+ * Every page has a parent among the four (decision 4 of .mobile-ux/R5-SPEC.md), lit on the phone's bar and the desktop
+ * rail alike: Earnings, History and Goals are part of Portfolio; Categories is opened from the Overview (its By
+ * category, managed); Tax from Recurring (its Income card leads there); Bank activity sits under Accounts. `exact`
+ * asks whether the destination is the page itself (aria-current="page"); a parent is lit with aria-current="true".
  */
 export function isNavActive(href: (typeof NAV_DESTINATIONS)[number]["href"], pathname: string, { exact = false } = {}) {
   if (exact) return pathname === href;
   if (href === "/admin") return pathname === "/admin" || pathname === "/admin/categories";
   if (href === "/admin/holdings") return PORTFOLIO_SECTIONS.some((section) => section.href === pathname);
+  if (href === "/admin/recurring") return pathname === href || pathname.startsWith(`${href}/`) || pathname === "/admin/tax";
   // Bank activity sits under Accounts.
   return pathname === href || pathname.startsWith(`${href}/`);
+}
+
+/**
+ * The phone's bottom bar, the same as the rail: whichever way a page without a tab was opened (More opens from every
+ * tab), it lights its parent, where its back arrow goes, so "you are here" is never missing: Tax lights Recurring,
+ * Categories the Overview, Bank activity Accounts.
+ */
+export function isBarActive(href: (typeof NAV_DESTINATIONS)[number]["href"], pathname: string) {
+  return isNavActive(href, pathname);
+}
+
+/** What the phone's app bar says about a page: its title and, for a page under another, the way back up. */
+export interface PageFrame {
+  title: string;
+  /** The page this one is opened from; the app bar leads with a back arrow to it. */
+  parent?: { href: string; label: string };
+}
+
+const PAGE_FRAMES: Record<string, PageFrame> = {
+  "/admin/holdings": { title: "Portfolio" },
+  "/admin/earnings": { title: "Portfolio" },
+  "/admin/history": { title: "Portfolio" },
+  "/admin/goals": { title: "Portfolio" },
+  "/admin/recurring": { title: "Recurring" },
+  "/admin/connections": { title: "Accounts" },
+  "/admin/connections/activity": { title: "Bank activity", parent: { href: "/admin/connections", label: "Accounts" } },
+  "/admin/categories": { title: "Categories", parent: { href: "/admin", label: "Overview" } },
+  "/admin/tax": { title: "Tax estimate", parent: { href: "/admin/recurring", label: "Recurring" } },
+};
+
+/**
+ * The app bar's title and back arrow for a page (below lg the page title lives there, in place of the
+ * wordmark). Null for the Overview and anything unlisted: those keep the wordmark.
+ */
+export function pageFrame(pathname: string): PageFrame | null {
+  return PAGE_FRAMES[pathname] ?? null;
 }
 
 /**

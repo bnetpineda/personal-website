@@ -67,7 +67,7 @@ function DatePicker({
           data-slot="date-picker"
           data-empty={!selected}
           className={cn(
-            "flex h-9 pointer-coarse:h-11 w-full items-center gap-2 rounded-md border-2 border-input bg-background px-3 py-2 text-left text-sm whitespace-nowrap transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:bg-card focus-visible:shadow-sm focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 data-[empty=true]:text-muted-foreground dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground",
+            "flex h-9 w-full items-center gap-2 rounded-md border-2 border-input bg-background px-3 py-2 text-left text-sm whitespace-nowrap max-lg:h-12 max-lg:px-3.5 max-lg:text-base max-lg:data-[empty=true]:text-muted-foreground/80 lg:pointer-coarse:h-11 max-lg:focus-visible:shadow-none max-lg:focus-visible:ring-2 max-lg:focus-visible:ring-ring transition-[color,box-shadow] outline-none focus-visible:border-ring focus-visible:bg-card focus-visible:shadow-sm focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 data-[empty=true]:text-muted-foreground dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground",
             className
           )}
           {...props}
@@ -99,7 +99,7 @@ function DatePicker({
           <div className="border-t-2 border-border p-2">
             <button
               type="button"
-              className="w-full rounded-md px-3 py-1.5 text-left text-sm font-medium outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 pointer-coarse:min-h-11"
+              className="w-full rounded-md px-3 py-1.5 text-left text-sm font-medium outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50 pointer-coarse:min-h-12 max-lg:text-base"
               onClick={() => {
                 setValue("")
                 setOpen(false)

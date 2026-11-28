@@ -58,7 +58,7 @@ export async function postBankEntry(_prev: FormState, formData: FormData): Promi
       transfer_id = null, twin_cash_flow_id = null, updated_at = now()
     where e.id in (select id from posted) returning e.id`);
   if (!result.rows.length) return failure("Choose an active category that matches money in or out.", formData, { categoryId: ["Pick another category"] });
-  return done(`Posted ${entry.description} to Transactions.`);
+  return done(`Added ${entry.description} to your activity.`);
 }
 
 /** Files a bank import as a transfer between your own accounts, or ignores it. Either way it leaves Transactions. */

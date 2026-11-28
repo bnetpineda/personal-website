@@ -66,6 +66,10 @@ function ChartContainer({
     if (forwardedRef) forwardedRef.current = node
   }, [forwardedRef])
 
+  // Axis labels: Recharts 3 renders them in .recharts-cartesian-axis-tick-label with its own grey (#666),
+  // which is 2.9:1 on the dark card; the container colours them with the muted token in dark mode (and on
+  // phones), and keeps phone gridlines on whole pixels. In dark mode on phones the gridlines step back to a
+  // quarter of the ink, under the cards' outline tone, so the lines of data lead.
   // Responsive layouts can hide mini charts entirely. Do not mount Recharts into a zero-size
   // container: it adds work and emits warnings on every resize. The CSS box keeps its space.
   React.useLayoutEffect(() => {
@@ -87,7 +91,7 @@ function ChartContainer({
         data-slot="chart"
         data-chart={chartId}
         className={cn(
-          "flex aspect-video justify-center text-xs [&_.recharts-cartesian-axis-tick_text]:fill-muted-foreground [&_.recharts-cartesian-grid_line[stroke='#ccc']]:stroke-border/50 [&_.recharts-curve.recharts-tooltip-cursor]:stroke-border [&_.recharts-dot[stroke='#fff']]:stroke-transparent [&_.recharts-layer]:outline-hidden [&_.recharts-polar-grid_[stroke='#ccc']]:stroke-border [&_.recharts-radial-bar-background-sector]:fill-muted [&_.recharts-rectangle.recharts-tooltip-cursor]:fill-muted [&_.recharts-reference-line_[stroke='#ccc']]:stroke-border [&_.recharts-sector]:outline-hidden [&_.recharts-sector[stroke='#fff']]:stroke-transparent [&_.recharts-surface]:outline-hidden [&_.recharts-surface:focus-visible]:outline-solid [&_.recharts-surface:focus-visible]:outline-2 [&_.recharts-surface:focus-visible]:outline-offset-2 [&_.recharts-surface:focus-visible]:outline-ring",
+          "flex aspect-video justify-center text-xs [&_.recharts-cartesian-axis-tick_text]:fill-muted-foreground dark:[&_.recharts-cartesian-axis-tick-value]:fill-muted-foreground max-lg:[&_.recharts-cartesian-axis-tick-value]:fill-muted-foreground max-lg:[&_.recharts-cartesian-grid_line]:[shape-rendering:crispEdges] [&_.recharts-cartesian-grid_line[stroke='#ccc']]:stroke-border/50 max-lg:dark:[&_.recharts-cartesian-grid_line[stroke='#ccc']]:stroke-border/25 [&_.recharts-curve.recharts-tooltip-cursor]:stroke-border [&_.recharts-dot[stroke='#fff']]:stroke-transparent [&_.recharts-layer]:outline-hidden [&_.recharts-polar-grid_[stroke='#ccc']]:stroke-border [&_.recharts-radial-bar-background-sector]:fill-muted [&_.recharts-rectangle.recharts-tooltip-cursor]:fill-muted [&_.recharts-reference-line_[stroke='#ccc']]:stroke-border [&_.recharts-sector]:outline-hidden [&_.recharts-sector[stroke='#fff']]:stroke-transparent [&_.recharts-surface]:outline-hidden [&_.recharts-surface:focus-visible]:outline-solid [&_.recharts-surface:focus-visible]:outline-2 [&_.recharts-surface:focus-visible]:outline-offset-2 [&_.recharts-surface:focus-visible]:outline-ring",
           className
         )}
         {...props}

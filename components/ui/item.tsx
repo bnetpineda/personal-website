@@ -49,6 +49,18 @@ const itemVariants = cva(
         xs: "-mx-2 gap-2.5 px-2 py-2",
         /** Short lists that should fit a dashboard panel without scrolling. */
         "2xs": "-mx-2 gap-2.5 px-2 py-0.5",
+        /**
+         * A record in a list (activity, history, recurring): at least 56px, media and amount on the title's
+         * line. Compose ItemMedia (dot/icon) · ItemContent (ItemTitle clamp, ItemDescription clamp={1}) ·
+         * ItemActions (the amount, flush right); the whole row opens its sheet (EditableRow).
+         */
+        row: "-mx-2 min-h-14 flex-nowrap items-start gap-3 px-2 py-2.5 [&>[data-slot=item-actions]]:self-start [&>[data-slot=item-media]]:mt-1",
+        /**
+         * `sm` from sm up; below sm a `row` (a card's list on a phone, lined up with the card's title). Actions hidden
+         * on phones (EditableRow's "…") leave no gap, so amounts share the right edge with other lists.
+         */
+        "sm-row":
+          "gap-2.5 px-4 py-3 max-sm:-mx-2 max-sm:min-h-14 max-sm:flex-nowrap max-sm:items-start max-sm:gap-3 max-sm:px-2 max-sm:py-2.5 max-sm:[&>[data-slot=item-actions]]:-ml-3 max-sm:[&>[data-slot=item-actions]]:self-start max-sm:[&>[data-slot=item-actions]>*]:ml-3 max-sm:[&>[data-slot=item-media]]:mt-1",
       },
     },
     defaultVariants: {
@@ -115,7 +127,7 @@ function ItemContent({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="item-content"
       className={cn(
-        "flex flex-1 flex-col gap-1 [&+[data-slot=item-content]]:flex-none",
+        "flex flex-1 flex-col gap-1 [&+[data-slot=item-content]]:flex-none max-lg:min-w-0",
         className
       )}
       {...props}
@@ -123,12 +135,17 @@ function ItemContent({ className, ...props }: React.ComponentProps<"div">) {
   )
 }
 
+/*
+ * Phones (decision 2 of .mobile-ux/R5-SPEC.md): a row's title is 15px (`text-row`), the size of its amount
+ * (`RowAmount`, `type-amount`), and its line of context 13px (`text-meta`), so a list reads title and figure first.
+ * From lg the dense desktop sizes.
+ */
 function ItemTitle({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="item-title"
       className={cn(
-        "flex w-fit items-center gap-2 text-sm leading-snug font-medium",
+        "flex w-fit items-center gap-2 text-sm leading-snug font-medium max-lg:max-w-full max-lg:min-w-0 max-lg:text-row",
         className
       )}
       {...props}
@@ -137,7 +154,7 @@ function ItemTitle({ className, ...props }: React.ComponentProps<"div">) {
 }
 
 const itemDescriptionVariants = cva(
-  "text-sm leading-normal font-normal text-balance text-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
+  "text-sm leading-normal font-normal text-balance text-muted-foreground max-lg:text-meta [&>a]:relative [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-foreground pointer-coarse:[&>a]:after:absolute pointer-coarse:[&>a]:after:inset-x-0 pointer-coarse:[&>a]:after:-inset-y-3",
   {
     variants: {
       /** Lines shown before the text is cut with an ellipsis (1: dense feeds; pass `title` with the full text). */

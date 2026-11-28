@@ -2,10 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
-import { SlidersHorizontal, Tags, TriangleAlert } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { ChevronRight, TriangleAlert } from "lucide-react";
+import { MetaList } from "@/components/ui/meta-list";
+import { RowLink } from "@/components/ui/row-link";
 import { logError } from "@/lib/log";
+import { cn } from "@/lib/utils";
 import {
   SEARCH_LIMIT,
   getAccounts,
@@ -52,13 +53,16 @@ import { BudgetsForm } from "../../_components/budgets-form";
 import type { FormCategory } from "../../_components/cash-flow-form";
 import { CashFlowHistoryDetails } from "../../_components/cash-flow-history-details";
 import { CategoryBreakdown, type BreakdownItem } from "../../_components/category-breakdown";
-import { CashFlowChart, CashFlowLegend, MiniBars, Sparkline, type MiniBar } from "../../_components/charts";
+import { windowAnchor } from "../../_components/chart-span";
+import { CashFlowChart, MiniBars, Sparkline, type MiniBar } from "../../_components/charts";
 import { SyncConnectionsButton } from "../../_components/connection-controls";
 import { AccountsPanel, CoverageBadge, KpiStrip, NeedsYou, type AccountRow, type InboxProps } from "../../_components/dashboard";
-import { FormSheet } from "../../_components/form";
+import { TERMS } from "../../_components/labels";
 import { MonthNav } from "../../_components/month-nav";
 import { dashboardHref, openingMonth } from "../../_components/nav";
+import { changeSpan, chartSpan, distinctCategoryColors, netWaitNote, openingNote, staleBalancesLabel } from "../../_components/overview-format";
 import { AdminHeader } from "../../_components/shell";
+import { TIER_ICON } from "../../_components/status-label";
 import { Money, Panel, Pct } from "../../_components/ui";
 
 export const metadata: Metadata = {
@@ -74,6 +78,9 @@ const optional = <T, F>(label: string, read: Promise<T>, fallback: F) => optiona
 
 /** Type and category filters are in the URL too, but the client applies them (see useDashboardFilters). */
 type Params = { month?: string; q?: string; kind?: string; category?: string; add?: string; from?: string; to?: string; min?: string; max?: string; account?: string; page?: string };
+
+/** Out of date, drawn as it is everywhere an account's state shows (StatusLabel's stale icon). */
+const StaleIcon = TIER_ICON.stale;
 
 /** A statement balance older than this reads as out of date next to net worth. */
 const STALE_BALANCE_DAYS = 40;
@@ -167,18 +174,24 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
   });
 
   const aiConfigured = Boolean(env.aiGatewayApiKey());
+  // Two categories of a kind can share a palette colour; the later one is drawn in a shade of it, here and in the
+  // sheets opened from here, so a dot always says which category it is.
+  const dotColor = distinctCategoryColors(allCategories);
+  const colorOf = (id: number, stored: string) => dotColor.get(id) ?? stored;
   const formCategories: Record<CashFlowKind, FormCategory[]> = { expense: [], income: [] };
-  for (const c of allCategories) formCategories[c.kind].push({ id: c.id, name: c.name, color: c.color, archived: c.archived });
+  for (const c of allCategories) formCategories[c.kind].push({ id: c.id, name: c.name, color: colorOf(c.id, c.color), archived: c.archived });
 
   // ---- net worth, and how fresh each of its sources is ----
   const owned = manual.filter((h) => !h.archived);
   const owed = debts.filter((l) => !l.archived);
   const nw = computeNetWorth(owned, owed, fx, [...includedPositions(connections), ...statementPositions(balances)]);
   const missingBalances = missingBalanceProviders(statements, balances);
-  const monthAgo = [...snapshots].reverse().find((s) => s.snapshotDate <= addDays(today, -30));
-  const change = monthAgo ? nw.netWorthPhp - monthAgo.netWorthPhp : null;
+  // The change over about 30 days, from the saved day nearest their start (windowAnchor: after a stretch with nothing
+  // saved, the first day saved inside them), the same day Portfolio's 1M chart starts on, so the two pages agree.
+  const monthAgo = windowAnchor(snapshots.map((s) => ({ date: s.snapshotDate, value: s.netWorthPhp })), addDays(today, -30), today);
+  const change = monthAgo ? nw.netWorthPhp - monthAgo.value : null;
   // The same span as the change beside it, ending in the live total, so the line and the figure can't disagree.
-  const trendFrom = monthAgo?.snapshotDate ?? addDays(today, -30);
+  const trendFrom = monthAgo?.date ?? addDays(today, -30);
   const trend = [
     ...snapshots.filter((s) => s.snapshotDate >= trendFrom && s.snapshotDate < today).map((s) => ({ date: s.snapshotDate, value: s.netWorthPhp })),
     { date: today, value: nw.netWorthPhp },
@@ -230,6 +243,11 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
       </span>
     );
   };
+  /**
+   * Phones: the line under Spent or Income. An incomplete month's figures stay in ink, and its card says "so far"
+   * once instead of under each; a complete one compares with the month before.
+   */
+  const phoneCompare = (kind: CashFlowKind) => (recorded[kind] == null ? "Missing records" : provisional ? undefined : compare(kind));
 
   // Hourly work pays differently every month: each client's average month, with everyone's low and high.
   const payers = repeatPayers(received, current);
@@ -265,49 +283,18 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
       .filter((c) => c.kind === k && ((totals.get(c.id) ?? 0) > 0 || (k === "expense" && !c.archived && (monthBudget(c, monthBudgets) ?? 0) > 0)))
       .map((c) => {
         const value = totals.get(c.id) ?? 0;
-        return { id: c.id, label: c.name, color: c.color, value: provisional && value === 0 ? null : value, budget: k === "expense" ? monthBudget(c, monthBudgets) : null };
+        return { id: c.id, label: c.name, color: colorOf(c.id, c.color), value: provisional && value === 0 ? null : value, budget: k === "expense" ? monthBudget(c, monthBudgets) : null };
       })
       .sort((a, b) => (b.value ?? 0) - (a.value ?? 0));
   };
-  const budgetsSheet = (
-    <FormSheet
-      title="Budgets"
-      description="Set defaults for every month, or budgets for just the month on screen. Amounts are in PHP."
-      trigger={
-        <Button variant="ghost" size="sm">
-          <SlidersHorizontal /> Budgets
-        </Button>
-      }
-    >
-      <BudgetsForm
-        month={month}
-        categories={allCategories
-          .filter((c) => c.kind === "expense" && !c.archived)
-          .map((c) => ({ id: c.id, name: c.name, budget: c.monthlyBudget, override: monthBudgets.has(c.id) ? (monthBudgets.get(c.id) ?? null) : undefined, spent: expenseTotals.get(c.id) ?? 0 }))}
-      />
-    </FormSheet>
-  );
-  // Adding, renaming or archiving categories, and merchant rules, live on their own page.
-  const categoriesAction = (
-    <>
-      {budgetsSheet}
-      {/* Phones have no hover for the tooltip, so the link says its name there. */}
-      <Button asChild variant="ghost" size="sm" className="sm:hidden">
-        <Link href="/admin/categories">
-          <Tags /> Categories
-        </Link>
-      </Button>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button asChild variant="ghost" size="icon-sm" className="hidden sm:inline-flex">
-            <Link href="/admin/categories" aria-label="Manage categories">
-              <Tags />
-            </Link>
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>Manage categories</TooltipContent>
-      </Tooltip>
-    </>
+  // The Budgets sheet's form; By category makes the sheet and its buttons (on the client, like every trigger).
+  const budgetsForm = (
+    <BudgetsForm
+      month={month}
+      categories={allCategories
+        .filter((c) => c.kind === "expense" && !c.archived)
+        .map((c) => ({ id: c.id, name: c.name, budget: c.monthlyBudget, override: monthBudgets.has(c.id) ? (monthBudgets.get(c.id) ?? null) : undefined, spent: expenseTotals.get(c.id) ?? 0 }))}
+    />
   );
 
   // ---- accounts: synced connections (each with its own sync), then banks by their latest statement ----
@@ -389,7 +376,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
     description: e.description,
     categoryId: e.categoryId,
     categoryName: e.categoryName,
-    categoryColor: e.categoryColor,
+    categoryColor: colorOf(e.categoryId, e.categoryColor),
     account: e.account,
     notes: e.notes,
     amount: e.amount,
@@ -404,24 +391,45 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
     currency: last?.currency,
   });
   const lastRecordedMonth = monthly.filter((p) => p.month < month).map((p) => p.month).sort().at(-1);
+  // Income and spending each on its own scale, months missing a statement hatched (decision 7 of .mobile-ux/R5-SPEC.md).
   const history = <CashFlowChart fill points={recordedSeries.map((p) => ({ label: monthLabel(p.month, "short"), income: p.income, expense: p.expense, incomplete: p.incomplete }))} />;
-  const historyAction = <><CashFlowLegend /><CashFlowHistoryDetails points={recordedSeries} month={month} /></>;
+  const historyAction = <CashFlowHistoryDetails points={recordedSeries} month={month} />;
+  // Phones draw only the months the records reach (a range named for what it covers, not "12 months" of blanks).
+  const firstRecorded = recordedSeries.findIndex((p) => (p.income ?? 0) > 0 || (p.expense ?? 0) > 0);
+  const phoneSeries = firstRecorded > 0 ? recordedSeries.slice(firstRecorded) : recordedSeries;
+  const oneYear = new Set(phoneSeries.map((p) => p.month.slice(0, 4))).size === 1;
+  const phoneHistory = phoneSeries.map((p) => ({ label: oneYear ? monthLabel(p.month, "short").split(" ")[0] : monthLabel(p.month, "short"), income: p.income, expense: p.expense, incomplete: p.incomplete }));
   // Said out loud whenever the month on show isn't this one because this one is empty.
-  const openingNote = latest === month && (
-    <p role="status" className="order-last w-full font-mono text-xs text-muted-foreground sm:order-none sm:w-auto">
+  const openingLabel = latest === month && (
+    <p role="status" className="order-last w-full font-mono text-xs text-muted-foreground max-lg:font-sans sm:order-none sm:w-auto">
       Latest month with income and spending<span className="xl:hidden"> · {monthLabel(current, "short")} isn&apos;t complete yet</span>
     </p>
   );
+  // Phones: the same, precisely, in one line: what the later months are missing and which statements they wait for.
+  const opening = latest === month ? openingNote(month, current, recordedRows, (m) => missingStatementProviders(statements, m).map((p) => PROVIDER_META[p].name)) : null;
+  // The month's net, while a statement is missing: what it needs, as the control that says which and uploads them.
+  const netNote = provisional ? netWaitNote(missingStatements.map((p) => PROVIDER_META[p].name), month > current) : TERMS.noData;
+  // Phones: a search (or a month's whole list) is a screen of its own: the results under the app bar, nothing above them.
+  const searchHides = searching ? "max-sm:hidden" : undefined;
+  // Phones: the secondary sections are open (no card), between hairlines under their headers, lighter than the hero and
+  // the month card above them (decision 8 of .mobile-ux/R5-SPEC.md); from lg the dashboard's panels as they were. The
+  // rules sit on plain wrappers: By category's above and below it, then one above the column of cash flow and AI feedback,
+  // and one between those two.
+  const ruled = "max-lg:border-y max-lg:border-border/15 max-lg:py-4";
+  const ruledAbove = "max-lg:border-t max-lg:border-border/15 max-lg:pt-4";
+  // The month sheet's dots: a month recorded in full (income and spending, every statement in), or only partly.
+  const completeMonths = recordedMonths.filter((m) => recordedRows.filter((r) => r.month === m).length === 2 && missingStatementProviders(statements, m).length === 0);
 
   return (
     <>
-      <AdminHeader wide>
-        <MonthNav month={month} current={current} recorded={recordedMonths} />
-        <div className="hidden sm:block"><CoverageBadge missing={missingStatements} month={month} current={current} /></div>
-        {openingNote}
-        <div className="ml-auto flex items-center gap-2">
-          <NeedsYou {...inbox} />
-          <div className="hidden sm:block"><SyncConnectionsButton compact disabled={!connections.some((c) => c.enabled)} /></div>
+      {/* Below lg the app bar says "Overview" (the month is the month card's), Needs you joins the frame's icons and Add takes the bottom bar's centre. */}
+      <AdminHeader
+        wide
+        searching={searching}
+        title={<MonthNav month={month} current={current} recorded={recordedMonths} searching={searching} searchTitle={q ? "Search" : "Activity"} layout="bar" />}
+        needsYou={<NeedsYou {...inbox} />}
+        sync={<SyncConnectionsButton compact disabled={!connections.some((c) => c.enabled)} />}
+        add={
           <AddEntry
             kind="expense"
             viewedMonth={month}
@@ -429,45 +437,79 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
             accounts={accounts}
             defaults={{ expense: entryDefaults(lastExpense), income: entryDefaults(lastIncome) }}
           />
-        </div>
+        }
+      >
+        <MonthNav month={month} current={current} recorded={recordedMonths} />
+        <div className="hidden sm:block"><CoverageBadge missing={missingStatements} month={month} current={current} /></div>
+        {openingLabel}
       </AdminHeader>
 
-      <main id="main-content" tabIndex={-1} className="mx-auto mb-safe flex w-full max-w-screen-2xl flex-1 flex-col gap-3 px-4 pt-4 pb-4 xl:min-h-0">
+      <main id="main-content" tabIndex={-1} className="mx-auto mb-safe flex w-full max-w-screen-2xl flex-1 flex-col gap-3 px-4 pt-4 pb-4 max-lg:gap-4 xl:min-h-0">
         <h1 className="sr-only">Overview · {monthLabel(month)}</h1>
         <KpiStrip
+          className={searchHides}
           period={monthLabel(month, "short")}
-          coverage={<CoverageBadge missing={missingStatements} month={month} current={current} />}
+          // Phones: the month card is headed by the month (the button that opens the months, ‹ › beside it); opened on an
+          // earlier month, it says so under the title and ends on the way to this month, with what the later months lack.
+          month={{
+            header: <MonthNav month={month} current={current} recorded={recordedMonths} complete={completeMonths} note={opening?.join(" · ")} layout="card" />,
+            note: opening ? "Latest month with income and spending" : undefined,
+            current: opening ? (
+              <RowLink href={dashboardHref({ month: current, kind: params.kind, category: params.category })} divider description={<MetaList items={opening} />} className="mt-2">
+                See {monthLabel(current).split(" ")[0]} so far
+              </RowLink>
+            ) : undefined,
+          }}
           netWorth={{
-            // Old balances don't earn "today" or centavos; the exact sum is one tap away, in the detail.
+            // Old balances don't earn "today" or centavos; the exact sum is one tap away, in the detail. Phones say "Net
+            // worth" alone: the ≈ (a size down, so it doesn't compete with the digits) and the out-of-date line say the rest.
             label: outOfDate.length ? "Net worth · latest" : "Net worth today",
-            value: outOfDate.length ? <>≈ <Money value={nw.netWorthPhp} compact /></> : <Money value={nw.netWorthPhp} />,
+            // Phones: the hero is today's, the card under it the month's, so each says its time.
+            compactLabel: "Net worth · today",
+            value: outOfDate.length ? <><span className="max-sm:align-middle max-sm:text-xl">≈</span> <Money value={nw.netWorthPhp} compact /></> : <Money value={nw.netWorthPhp} />,
             detail: (
               <>
                 <p>The latest synced balances, the most recent bank statement balances and the accounts you entered by hand, minus your debts{outOfDate.length > 0 && <>: exactly <Money value={nw.netWorthPhp} /></>}. It doesn&apos;t change with the month you&apos;re viewing.</p>
                 {(owed.length > 0 || nw.liabilitiesPhp > 0) && <p>Owned <Money value={nw.assetsPhp} />, owed <Money value={nw.liabilitiesPhp} />.</p>}
-                {change != null && <p>The change since {shortDayLabel(trendFrom)} counts every peso in or out: pay, spending and deposits as well as market moves. For investments alone, see the Return on Portfolio. An account that hasn&apos;t synced can&apos;t add to it.</p>}
+                {change != null && <p>The change is since {shortDayLabel(trendFrom)}, the saved day nearest to 30 days ago (after a stretch with nothing saved, the first day saved since). It counts every peso in or out: pay, spending and deposits as well as market moves. For investments alone, see the Return on Portfolio. An account that hasn&apos;t synced can&apos;t add to it.</p>}
                 {outOfDate.length > 0 && <div><p className="font-medium">Out of date or missing</p><ul className="list-inside list-disc">{outOfDate.map((source) => <li key={source}>{source}</li>)}</ul></div>}
                 {excluded.length > 0 && <p>Left out of this total by your own setting: {excluded.join(", ")}. Change it in Accounts → Manage.</p>}
                 <p><Link href="/admin/holdings#net-worth" className="underline underline-offset-4">Net worth over time</Link>, by month and by asset class.</p>
               </>
             ),
             // The 30-day change once there is that much history; then what in the total is out of date.
+            // Phones keep two lines: the change and the day it counts from, with how long ago that was ("since Oct 4,
+            // 8 weeks ago": Portfolio's chart names the same day), then how many balances are out of date (the Needs you
+            // sheet's words and its stale icon, in ink on the lime) as a link to Accounts, where they're fixed (why that
+            // day, what's left out, and that it counts all money in and out, are behind the ⓘ there).
             hint: (
               <>
                 {change != null && (
                   <span>
-                    <Money value={change} signed compact={outOfDate.length > 0} /> since {shortDayLabel(monthAgo!.snapshotDate)}, all money in and out
+                    <Money value={change} signed compact={outOfDate.length > 0} />{" "}
+                    <span className="sm:hidden">{changeSpan(daysBetween(monthAgo!.date, today), shortDayLabel(monthAgo!.date))}</span>
+                    <span className="max-sm:hidden">since {shortDayLabel(monthAgo!.date)}, all money in and out</span>
                   </span>
                 )}
                 {outOfDate.length > 0 ? (
-                  <span className="flex items-center gap-1 font-medium">
-                    <TriangleAlert aria-hidden className="size-3 shrink-0" />
-                    {outOfDate.length} {outOfDate.length === 1 ? "source" : "sources"} out of date or missing
-                  </span>
+                  <>
+                    <span className="flex items-center gap-1 font-medium max-sm:hidden">
+                      <TriangleAlert aria-hidden className="size-3 shrink-0" />
+                      {outOfDate.length} {outOfDate.length === 1 ? "source" : "sources"} out of date or missing
+                    </span>
+                    <Link
+                      href="/admin/connections"
+                      className="relative flex w-fit items-center gap-1.5 rounded-sm font-medium text-primary-foreground underline decoration-2 underline-offset-4 outline-none after:absolute after:inset-x-0 after:-inset-y-3 focus-visible:ring-2 focus-visible:ring-ring sm:hidden"
+                    >
+                      <StaleIcon aria-hidden className="size-4 shrink-0" />
+                      {staleBalancesLabel(outOfDate.length)}
+                      <ChevronRight aria-hidden className="-ml-0.5 size-4 shrink-0" />
+                    </Link>
+                  </>
                 ) : (
                   change == null && <span>Tracked balances are current</span>
                 )}
-                {excluded.length > 0 && <span>Excludes {excluded.join(", ")}</span>}
+                {excluded.length > 0 && <span className="max-sm:hidden">Excludes {excluded.join(", ")}</span>}
               </>
             ),
           }}
@@ -477,7 +519,32 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
             value: hasIncomeEstimate ? <Money value={income.average} /> : "—",
             chart: hasIncomeEstimate ? <MiniBars label="Historical pay" points={bars(payHistory)} reference={income.average} /> : undefined,
             historyLabel: "6-month pay history",
-            compactHint: hasIncomeEstimate ? <span>Monthly · low <Money value={range.low} compact /> · high <Money value={range.high} compact /></span> : "Estimate unavailable",
+            // Phones: a line under recorded income, written as the estimate it is (≈, whole pesos, as on Recurring);
+            // recorded figures keep their centavos. Its range and how it's made are behind the ⓘ.
+            compactHint: hasIncomeEstimate ? (
+              <>
+                Typically <Money value={income.average} estimate /> a month
+              </>
+            ) : income.missing.length ? (
+              "No income estimate: missing exchange rates"
+            ) : (
+              "No income estimate yet: it needs repeat payments or a schedule"
+            ),
+            compactDetail: (
+              <>
+                <p>
+                  What your current payers each pay in an average month, added together, plus active income schedules, at today&apos;s exchange rates
+                  {hasIncomeEstimate && <> ({income.sources} repeat {income.sources === 1 ? "source" : "sources"})</>}. A payer who started recently makes this higher than most past months.
+                </p>
+                {hasIncomeEstimate && (
+                  <p>
+                    A month has brought from <Money value={range.low} estimate /> to <Money value={range.high} estimate />: your lowest and highest paid months of the last six, plus fixed schedules. Those aren&apos;t limits.
+                  </p>
+                )}
+                {income.missing.length > 0 && <p>Missing exchange rates: {income.missing.join(", ")}.</p>}
+                <p>It&apos;s an estimate, not what {monthLabel(month)} recorded: that&apos;s the Income above it.</p>
+              </>
+            ),
             detail: (
               <>
                 <p>What your current payers each pay in an average month, added together, plus active income schedules, at current exchange rates. A payer who started recently makes this higher than most past months.</p>
@@ -495,21 +562,25 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
           items={[
             {
               label: `Spent · ${monthLabel(month, "short")}`,
-              shortLabel: "Spent",
+              // A month still missing a statement says its figures are so far, where they're read.
+              shortLabel: provisional ? "Spent so far" : "Spent",
               unknown: recorded.expense == null,
               provisional,
               value: recorded.expense == null ? <span aria-label="No recorded spending data">—</span> : <Money value={recorded.expense} />,
               hint: compare("expense"),
-              chart: <MiniBars label="Recorded spending" color="var(--chart-3)" points={bars(recordedSeries.map((p) => ({ ...p, value: p.expense })))} highlight={month} />,
+              compactHint: phoneCompare("expense"),
+              chart: <MiniBars label="Recorded spending" color="var(--foreground)" points={bars(recordedSeries.map((p) => ({ ...p, value: p.expense })))} highlight={month} />,
               historyLabel: "12-month history",
             },
             {
               label: `Income · ${monthLabel(month, "short")}`,
-              shortLabel: "Income",
+              shortLabel: provisional ? "Income so far" : "Income",
               unknown: recorded.income == null,
               provisional,
               value: recorded.income == null ? <span aria-label="No recorded income data">—</span> : <Money value={recorded.income} />,
               hint: compare("income"),
+              compactHint: phoneCompare("income"),
+              withEstimate: true,
               chart: <MiniBars label="Recorded income" points={bars(recordedSeries.map((p) => ({ ...p, value: p.income })))} highlight={month} />,
               historyLabel: "12-month history",
             },
@@ -519,6 +590,12 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
               // A net needs both sides: until every statement is in, it waits instead of showing a partial difference.
               unknown: recorded.net == null || provisional,
               provisional,
+              // Phones say why it waits in the figure's own place, in words ("Waits for MariBank"; the month card's
+              // "Statement due" says the rest), rather than a line of explanation under it.
+              missing: netNote,
+              missingAction: provisional && missingStatements.length > 0 ? <CoverageBadge look="status" label={netNote} missing={missingStatements} month={month} current={current} /> : undefined,
+              compactHint:
+                recorded.net == null ? "Missing records" : provisional ? undefined : rate != null ? <>Saved <Pct value={rate} />{month === current && " so far"}</> : "Income minus spending",
               value: recorded.net == null || provisional ? <span aria-label="Net unknown: incomplete records">—</span> : <Money value={recorded.net} signed tone />,
               chart: <MiniBars label="Recorded net" tone points={bars(recordedSeries.map((p) => ({ ...p, value: p.incomplete ? null : p.net })))} highlight={month} />,
               historyLabel: "12-month history",
@@ -543,12 +620,14 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
 
         {/*
           The same layout every month, so nothing moves when the month changes: Activity and history
-          full-height, categories over accounts on the left. Mobile follows DOM order: categories,
-          Activity, accounts, then history.
+          full-height, categories over accounts on the left. Smaller screens follow DOM order: categories,
+          Activity, accounts, then history; phones (decision 16 of .mobile-ux/R4-SPEC.md) leave accounts to their
+          tab, so after the hero and the month's card come a short category preview, a short activity preview,
+          then cash flow and AI feedback, each an open section (decision 8 of R5-SPEC.md).
         */}
-        <div className="grid gap-3 md:grid-cols-2 xl:min-h-0 xl:flex-1 xl:grid-cols-12 xl:grid-rows-9">
-          <div className="min-w-0 xl:col-span-3 xl:row-span-4 xl:min-h-0">
-            <CategoryBreakdown expense={breakdown("expense")} income={breakdown("income")} coverageNote={coverageNote} action={categoriesAction} />
+        <div className="grid gap-3 max-lg:gap-4 md:grid-cols-2 xl:min-h-0 xl:flex-1 xl:grid-cols-12 xl:grid-rows-9">
+          <div className={cn("min-w-0 xl:col-span-3 xl:row-span-4 xl:min-h-0", ruled, searchHides)}>
+            <CategoryBreakdown expense={breakdown("expense")} income={breakdown("income")} coverageNote={coverageNote} budgets={budgetsForm} sort={{ groups: teach, categories: formCategories }} />
           </div>
           <ActivityFeed
             className="min-w-0 scroll-mt-20 md:col-span-2 xl:col-span-6 xl:row-span-9 xl:min-h-0"
@@ -559,7 +638,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
             coverageNote={coverageNote}
             lastRecordedMonth={lastRecordedMonth}
             today={today}
-            categories={allCategories.map((c) => ({ id: c.id, kind: c.kind, name: c.name, color: c.color, monthlyBudget: monthBudget(c, monthBudgets) }))}
+            categories={allCategories.map((c) => ({ id: c.id, kind: c.kind, name: c.name, color: colorOf(c.id, c.color), monthlyBudget: monthBudget(c, monthBudgets) }))}
             formCategories={formCategories}
             accounts={accounts}
             totals={{
@@ -568,23 +647,38 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
               byCategory: Object.fromEntries([...expenseTotals, ...incomeTotals].map(([id, total]) => [id, provisional && total === 0 ? null : total])),
             }}
           />
-          <AccountsPanel rows={accountRows} className="min-w-0 xl:col-span-3 xl:col-start-1 xl:row-span-5 xl:row-start-5 xl:min-h-0" />
+          {/* Phones leave the accounts to the Accounts tab: the hero's out-of-date line is their one-line summary. */}
+          <AccountsPanel rows={accountRows} className="min-w-0 max-sm:hidden xl:col-span-3 xl:col-start-1 xl:row-span-5 xl:row-start-5 xl:min-h-0" />
           {/*
             The right column: AI feedback takes the height its few lines need, so it never scrolls; the
             chart stretches into whatever is left.
           */}
-          <div className="flex min-w-0 flex-col gap-3 md:col-span-2 xl:col-span-3 xl:col-start-10 xl:row-span-9 xl:row-start-1 xl:min-h-0">
-            <Panel fill scroll={false} title="Cash flow" action={historyAction} toolbar={<p className="text-xs text-muted-foreground">12 months · recorded totals; gaps mean missing data.</p>} className="min-w-0 xl:min-h-40 xl:flex-1">
+          <div className={cn("flex min-w-0 flex-col gap-3 max-lg:gap-4 md:col-span-2 xl:col-span-3 xl:col-start-10 xl:row-span-9 xl:row-start-1 xl:min-h-0", ruledAbove, searchHides)}>
+            <Panel fill flat scroll={false} title="Cash flow" action={historyAction} toolbar={<p className="text-xs text-muted-foreground max-lg:type-meta">12 months · recorded totals, each row on its own scale</p>} className="min-w-0 max-sm:hidden xl:min-h-40 xl:flex-1">
               {history}
             </Panel>
-            {/* Under the chart it reads: what the numbers above add up to, and what to do about them. */}
-            <AiSummaryPanel
-              summary={feedback?.summary ?? null}
-              updated={feedback ? `Updated ${timeAgo(feedback.createdAt, now)}` : null}
-              model={feedback?.model ?? null}
-              configured={aiConfigured}
-              className="min-w-0 shrink-0"
-            />
+            {/*
+              Phones: the months the records reach, named under the title; income and spending each on its own scale with
+              their key under them, then the month-by-month sheet as the section's last row.
+            */}
+            <Panel fill flat scroll={false} title="Cash flow" description={`${chartSpan(phoneSeries.map((p) => p.month))} · recorded totals`} className="min-w-0 sm:hidden">
+              <div className="flex flex-col gap-3">
+                <CashFlowChart points={phoneHistory} />
+                <CashFlowHistoryDetails row points={recordedSeries} month={month} />
+              </div>
+            </Panel>
+            {/* Under the chart it reads: what the numbers above add up to, and what to do about them. When it was written,
+                and from what, so its figures can be squared with the ones on screen. */}
+            <div className={cn("min-w-0 shrink-0", ruledAbove)}>
+              <AiSummaryPanel
+                summary={feedback?.summary ?? null}
+                written={feedback ? new Intl.DateTimeFormat("en-PH", { timeZone: "Asia/Manila", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(feedback.createdAt) : null}
+                updated={feedback ? timeAgo(feedback.createdAt, now) : null}
+                model={feedback?.model ?? null}
+                configured={aiConfigured}
+                className="min-w-0"
+              />
+            </div>
           </div>
         </div>
       </main>
