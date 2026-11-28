@@ -6,7 +6,15 @@ import { SITE_SECURITY_HEADERS } from "./lib/auth/csp";
 const projectRoot = dirname(fileURLToPath(import.meta.url));
 
 const nextConfig: NextConfig = {
-  experimental: { serverActions: { bodySizeLimit: "3mb" } },
+  experimental: {
+    serverActions: { bodySizeLimit: "3mb" },
+    /*
+     * Build from source every time. Next 16.3 caches Turbopack's build work in .next/cache by default and Vercel
+     * restores that folder between builds; a restored cache once shipped the previous app/globals.css with new
+     * code (its tokens and utilities were missing in production). Builds start cold instead.
+     */
+    turbopackFileSystemCacheForBuild: false,
+  },
   /* Pin the Turbopack workspace root to this project so CSS/module
      resolution doesn't walk up to the parent directory. */
   turbopack: {
