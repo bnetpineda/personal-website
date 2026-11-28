@@ -65,7 +65,7 @@ export function RecurringForm({
     <form key={formKey} onSubmit={onSubmit} noValidate>
       <input type="hidden" name="kind" value={kind} />
       {editing && <input type="hidden" name="id" value={editing.id} />}
-      <FieldGroup className="grid gap-4 sm:grid-cols-2">
+      <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <FormField id={id("description")} label="Description" error={error("description")} wide>
           <Input
             id={id("description")}

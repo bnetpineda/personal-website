@@ -91,7 +91,7 @@ export function DebtPlanner({ debts, missingFx, today, className }: { debts: Pla
         </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field>
             <FieldLabel htmlFor={`${uid}-extra`}>Extra each month (PHP)</FieldLabel>
             <Input id={`${uid}-extra`} inputMode="decimal" autoComplete="off" placeholder="0" value={extra} onChange={(event) => setExtra(event.target.value)} />
@@ -106,7 +106,7 @@ export function DebtPlanner({ debts, missingFx, today, className }: { debts: Pla
             <FieldDescription>Credit cards in the Philippines usually quote a monthly rate.</FieldDescription>
           </Field>
         </div>
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <Strategy title="Avalanche" hint="Highest interest rate first" plan={result.avalanche} best={best} />
           <Strategy title="Snowball" hint="Smallest balance first" plan={result.snowball} best={false} />
         </div>

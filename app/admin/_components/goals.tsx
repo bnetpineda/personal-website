@@ -59,7 +59,7 @@ export function GoalForm({ goal, preset }: { goal?: GoalDTO; preset?: GoalPreset
   return (
     <form key={formKey} onSubmit={onSubmit} noValidate>
       {goal && <input type="hidden" name="id" value={goal.id} />}
-      <FieldGroup className="grid gap-4 sm:grid-cols-2">
+      <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <FormField id={id("name")} label="Name" error={error("name")} wide>
           <Input id={id("name")} name="name" maxLength={80} placeholder="Emergency fund" defaultValue={state.values?.name ?? goal?.name ?? preset?.name} aria-invalid={Boolean(error("name"))} />
         </FormField>

@@ -557,7 +557,7 @@ export default async function RecurringPage() {
         </Panel>
       </div>
 
-      <div className="grid gap-6 max-lg:gap-4 lg:grid-cols-5">
+      <div className="grid grid-cols-1 gap-6 max-lg:gap-4 lg:grid-cols-5">
         <div className="flex flex-col gap-6 max-lg:gap-4 lg:col-span-3">
           {/* Phones: each list's header says what its figures are and holds its own "Schedule …" button. */}
           <SectionCard id="recurring-income" title={TERMS.income} description={incomeNote} action={phoneAddButton("income")}>

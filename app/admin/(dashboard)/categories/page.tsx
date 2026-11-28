@@ -195,7 +195,7 @@ export default async function CategoriesPage() {
     <>
       <PageHeader title="Categories" />
 
-      <div className="grid gap-6 max-lg:gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 max-lg:gap-4 lg:grid-cols-2">
         {/* Phones: the month the amounts cover sits right under each title (the card header every page uses). */}
         <SectionCard
           id="spending-categories"

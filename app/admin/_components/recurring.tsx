@@ -99,7 +99,11 @@ export function DueList({ due, today, categories, accounts, size = "sm" }: DuePr
               </span>
             </ItemDescription>
           </ItemContent>
-          <ItemActions>
+          {/*
+            Phones: the buttons take a line of their own under the item. Beside it they left the name a column one word
+            wide (the content shrinks to make room for three buttons).
+          */}
+          <ItemActions className="max-sm:basis-full max-sm:justify-end">
             <DueActions
               name={r.description}
               occurrence={{ id: r.id, on: date }}

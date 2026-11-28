@@ -21,7 +21,7 @@ export default function Loading() {
           <Skeleton className="hidden h-44 sm:block" />
           <Skeleton className="hidden h-44 sm:block" />
         </div>
-        <div className="grid gap-3 max-lg:gap-4 md:grid-cols-2 xl:min-h-0 xl:flex-1 xl:grid-cols-12 xl:grid-rows-1">
+        <div className="grid grid-cols-1 gap-3 max-lg:gap-4 md:grid-cols-2 xl:min-h-0 xl:flex-1 xl:grid-cols-12 xl:grid-rows-1">
           <Skeleton className="h-72 xl:col-span-3 xl:h-auto" />
           <Skeleton className="h-96 md:col-span-2 xl:col-span-6 xl:h-auto" />
           <div className="contents xl:col-span-3 xl:flex xl:flex-col xl:gap-3">

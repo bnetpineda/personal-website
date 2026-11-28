@@ -625,7 +625,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Pro
           tab, so after the hero and the month's card come a short category preview, a short activity preview,
           then cash flow and AI feedback, each an open section (decision 8 of R5-SPEC.md).
         */}
-        <div className="grid gap-3 max-lg:gap-4 md:grid-cols-2 xl:min-h-0 xl:flex-1 xl:grid-cols-12 xl:grid-rows-9">
+        <div className="grid grid-cols-1 gap-3 max-lg:gap-4 md:grid-cols-2 xl:min-h-0 xl:flex-1 xl:grid-cols-12 xl:grid-rows-9">
           <div className={cn("min-w-0 xl:col-span-3 xl:row-span-4 xl:min-h-0", ruled, searchHides)}>
             <CategoryBreakdown expense={breakdown("expense")} income={breakdown("income")} coverageNote={coverageNote} budgets={budgetsForm} sort={{ groups: teach, categories: formCategories }} />
           </div>

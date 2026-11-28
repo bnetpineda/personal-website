@@ -133,7 +133,7 @@ export function ManualAccountForm({ account }: { account?: ManualAccountDTO }) {
   return (
     <form key={formKey} onSubmit={onSubmit} noValidate>
       {account && <input type="hidden" name="id" value={account.id} />}
-      <FieldGroup className="grid gap-4 sm:grid-cols-2">
+      <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <FormField id={id("name")} label="Name" error={error("name")} wide>
           <Input id={id("name")} name="name" maxLength={120} placeholder="GCash, emergency cash, car…" defaultValue={state.values?.name ?? account?.name} aria-invalid={Boolean(error("name"))} />
         </FormField>
@@ -179,7 +179,7 @@ export function DebtForm({ debt }: { debt?: DebtDTO }) {
   return (
     <form key={formKey} onSubmit={onSubmit} noValidate>
       {debt && <input type="hidden" name="id" value={debt.id} />}
-      <FieldGroup className="grid gap-4 sm:grid-cols-2">
+      <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <FormField id={id("name")} label="Name" error={error("name")} wide>
           <Input id={id("name")} name="name" maxLength={120} placeholder="BPI credit card" defaultValue={value("name")} aria-invalid={Boolean(error("name"))} />
         </FormField>
@@ -247,7 +247,7 @@ export function DebtPaymentForm({ debt, categories, today }: { debt: DebtDTO; ca
     <form key={formKey} onSubmit={onSubmit} noValidate>
       <input type="hidden" name="id" value={debt.id} />
       <input type="hidden" name="categoryId" value={logExpense ? categoryId : ""} />
-      <FieldGroup className="grid gap-4 sm:grid-cols-2">
+      <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <FormField id={id("amount")} label={`Amount paid (${debt.currency})`} error={error("amount")} description={debt.minPayment ? "Starts at the minimum payment" : undefined}>
           <Input id={id("amount")} name="amount" inputMode="decimal" autoComplete="off" placeholder="0.00" defaultValue={state.values?.amount ?? debt.minPayment ?? undefined} aria-invalid={Boolean(error("amount"))} />
         </FormField>
@@ -414,7 +414,7 @@ export function ManualBalances({ accounts, debts, categories, today, plan }: {
   };
 
   return (
-    <section aria-label="Manual accounts and debts" className="mb-6 grid gap-4 lg:grid-cols-2">
+    <section aria-label="Manual accounts and debts" className="mb-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
       <Card id="manual" className="scroll-mt-24">
         {/* Phones: the standard card header (the wrapper steps aside so title, description and button share its grid). */}
         <CardHeader className="sm:flex sm:flex-wrap sm:items-center sm:justify-between sm:gap-2">

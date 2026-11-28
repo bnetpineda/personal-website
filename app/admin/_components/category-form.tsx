@@ -27,7 +27,7 @@ export function CategoryForm({ kind, category }: { kind: CashFlowKind; category?
     <form key={formKey} onSubmit={onSubmit} noValidate>
       <input type="hidden" name="kind" value={kind} />
       {category && <input type="hidden" name="id" value={category.id} />}
-      <FieldGroup className="grid gap-4 sm:grid-cols-2">
+      <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <FormField id={id("name")} label="Name" error={error("name")} wide={kind !== "expense"}>
           <Input id={id("name")} name="name" maxLength={40} defaultValue={category?.name} aria-invalid={Boolean(error("name"))} />
         </FormField>

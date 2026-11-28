@@ -345,7 +345,7 @@ export default async function PortfolioPage({ searchParams }: { searchParams: Pr
         {alloc.length > 0 && (
           <div className="mb-6">
             <Panel title="Allocation">
-              <div className="grid items-center gap-6 sm:grid-cols-2">
+              <div className="grid grid-cols-1 items-center gap-6 sm:grid-cols-2">
                 <AllocationChart slices={alloc} />
                 <ul className="flex flex-col gap-2 text-sm">
                   {alloc.map((a) => (

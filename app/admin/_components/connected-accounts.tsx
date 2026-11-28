@@ -503,7 +503,7 @@ export function ConnectedAccounts({ connections, fx, statements, balances, notic
   return (
     <>
       <PhoneAccounts accounts={ordered} fx={fx} statements={statements} balances={balances} now={now} notice={notice} canSync={connections.some((c) => c.enabled)} review={review} />
-      <section aria-label="Accounts" className="mb-6 grid gap-4 max-sm:hidden md:grid-cols-2 xl:grid-cols-3">
+      <section aria-label="Accounts" className="mb-6 grid grid-cols-1 gap-4 max-sm:hidden md:grid-cols-2 xl:grid-cols-3">
         {ordered.map(({ provider, connection, status, attention }) => {
           const meta = PROVIDER_META[provider];
           const snapshot = connection?.snapshot;

@@ -248,6 +248,9 @@ phone rules are scoped with `max-lg:` / `max-sm:` (or a phone version beside the
   check on the chosen one; filters = chips (`FilterLinks`, `Button variant="chip"`) in one scrolling row, or a
   Filters sheet with removable chips; section tabs = `Button variant="tab"`; secondary action = `outline`,
   named for what it adds ("New goal"); text link = ink with an ink underline in light mode.
+- **Grids**: a grid whose columns start at a breakpoint (`lg:grid-cols-5`) also sets `grid-cols-1` below it
+  (`app/admin/phone-grids.test.ts`). An implicit column grows to fit the longest one-line text (a truncated
+  name), and the whole page then scrolls sideways.
 - **Spacing**: 16px page padding, 16px between cards, 16px card inset, 16px header → content, 4px title →
   subtitle. Hard offset shadows only on the hero, primary buttons and Add; none in dark mode on phones.
 - **Type**: row titles and row amounts 15px (`text-row`, `type-amount`: Work Sans semibold, tabular, ink);

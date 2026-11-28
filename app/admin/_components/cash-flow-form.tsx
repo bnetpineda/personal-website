@@ -193,7 +193,7 @@ function CashFlowFields({
           <input type="hidden" name="recurringOn" value={recurring.on} />
         </>
       )}
-      <FieldGroup className="grid gap-4 sm:grid-cols-2">
+      <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         {/*
           The amount leads the form: on phones one field, the currency inline at its start and the figure in the display
           face, with one focus ring around both (InputGroup). A foreign amount says what it was recorded as in pesos.

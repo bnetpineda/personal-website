@@ -132,7 +132,7 @@ export function PortfolioAccounts({ accounts, currency, today, action }: { accou
 
       <section aria-label="Performance by account" className="mb-6 flex flex-col gap-4 max-lg:hidden">
         <div className="flex flex-wrap items-center justify-between gap-3">{controls}</div>
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {accounts.map((account) => (
             <AccountCard key={account.provider} account={account} since={since} today={today} view={view} currency={currency} />
           ))}

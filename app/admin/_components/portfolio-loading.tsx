@@ -16,7 +16,7 @@ export function PortfolioLoading() {
       </div>
       <PortfolioSections />
       <div role="status" aria-label="Loading" className="flex flex-col gap-6 max-lg:gap-4">
-        <div className="grid gap-4 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <Skeleton className="h-24 max-lg:h-28" />
           <Skeleton className="h-24 max-lg:h-28" />
           <Skeleton className="h-24 max-lg:hidden" />
