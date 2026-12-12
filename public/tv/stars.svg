@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 744 472" width="744" height="472">
+  <style>
+    @media (prefers-reduced-motion: no-preference) {
+      .a {animation:twinkle 4s ease-in-out infinite alternate}
+      .b {animation:twinkle 2.8s -1.8s ease-in-out infinite alternate}
+      @keyframes twinkle {from{opacity:.45}to{opacity:1}}
+    }
+  </style>
+  <defs>
+    <path id="plus" d="M-1-8h2v7h7v2H1v7h-2V1h-7v-2h7z"/>
+    <path id="star" d="M-1-9H1v5h1v2h2v1h5v2H4v1H2v2H1v5h-2V4h-1V2h-2V1h-5v-2h5v-1h2v-2h1z"/>
+    <path id="dot" d="M0 0h4v4H0z"/>
+  </defs>
+  <g opacity=".52" fill="#5ac7ed">
+    <path d="M36 121h3v3h-3zM45 278h2v2h-2zM73 340h3v3h-3zM84 78h3v3h-3zM92 229h3v3h-3zM121 155h3v3h-3zM126 306h2v2h-2zM123 384h4v4h-4zM139 198h2v2h-2zM170 272h3v3h-3zM182 113h2v2h-2zM220 23h3v3h-3zM243 67h4v4h-4zM266 33h2v2h-2zM295 16h3v3h-3zM350 27h2v2h-2zM418 42h2v2h-2zM460 24h3v3h-3zM517 53h3v3h-3zM540 119h3v3h-3zM592 86h2v2h-2zM625 45h3v3h-3zM694 82h3v3h-3zM647 154h4v4h-4zM620 173h3v3h-3zM687 229h3v3h-3zM712 293h2v2h-2zM642 371h3v3h-3zM694 402h3v3h-3zM576 300h2v2h-2zM531 394h3v3h-3zM588 428h3v3h-3zM491 435h2v2h-2zM431 451h2v2h-2zM338 433h3v3h-3zM273 450h3v3h-3zM208 398h2v2h-2zM173 431h3v3h-3zM63 404h2v2h-2z"/>
+  </g>
+  <g class="a">
+    <g fill="#6debdc">
+      <use href="#plus" x="104" y="176"/><use href="#star" x="152" y="211"/><use href="#dot" x="41" y="249"/><use href="#dot" x="275" y="110"/><use href="#dot" x="108" y="427"/><use href="#star" x="562" y="77"/><use href="#plus" x="629" y="391"/><use href="#dot" x="614" y="251"/><use href="#dot" x="473" y="82"/>
+    </g>
+    <g fill="#fcc277">
+      <use href="#star" x="163" y="73"/><use href="#dot" x="85" y="266"/><use href="#plus" x="665" y="203"/><use href="#dot" x="510" y="163"/><use href="#dot" x="626" y="351"/><use href="#dot" x="213" y="442"/><use href="#dot" x="329" y="54"/>
+    </g>
+  </g>
+  <g class="b">
+    <g fill="#62bbf5">
+      <use href="#star" x="231" y="130"/><use href="#plus" x="80" y="392"/><use href="#star" x="606" y="214"/><use href="#plus" x="643" y="94"/><use href="#dot" x="161" y="241"/><use href="#dot" x="671" y="309"/><use href="#dot" x="553" y="440"/>
+    </g>
+    <g fill="#ffc274">
+      <use href="#plus" x="65" y="207"/><use href="#star" x="100" y="330"/><use href="#dot" x="203" y="174"/><use href="#star" x="596" y="146"/><use href="#star" x="646" y="300"/><use href="#dot" x="709" y="124"/><use href="#dot" x="593" y="367"/><use href="#dot" x="133" y="115"/>
+    </g>
+  </g>
+</svg>

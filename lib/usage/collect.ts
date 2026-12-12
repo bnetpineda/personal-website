@@ -304,6 +304,10 @@ function summarizeWindow(
   endDay: string
 ): UsageWindowSummary {
   const filtered = entries.filter((r) => r.day >= startDay && r.day <= endDay);
+  // Only the chart and day rows are limited to a year. Older records
+  // still contribute to the all-time cost, tokens and breakdowns.
+  const cutoff = shiftIsoDay(endDay, -364);
+  const dailyStart = startDay < cutoff ? cutoff : startDay;
 
   let totalCost = 0;
   let inputCost = 0;
@@ -374,6 +378,13 @@ function summarizeWindow(
     mAcc.cost += r.totalCost;
     mAcc.tokens += r.processedTokens;
 
+    for (const sk of r.sessionKeys) {
+      allSessions.add(sk);
+      pAcc.sessions.add(sk);
+      mAcc.sessions.add(sk);
+    }
+
+    if (r.day < dailyStart) continue;
     let dAcc = dayAgg.get(r.day);
     if (!dAcc) {
       dAcc = {
@@ -388,12 +399,7 @@ function summarizeWindow(
     dAcc.tokens += r.processedTokens;
     dAcc.byProvider[r.provider] += r.totalCost;
 
-    for (const sk of r.sessionKeys) {
-      allSessions.add(sk);
-      pAcc.sessions.add(sk);
-      mAcc.sessions.add(sk);
-      dAcc.sessions.add(sk);
-    }
+    for (const sk of r.sessionKeys) dAcc.sessions.add(sk);
   }
 
   const pct = (part: number) => (totalCost > 0 ? round2((part / totalCost) * 100) : 0);
@@ -409,7 +415,7 @@ function summarizeWindow(
     }))
     .sort((a, b) => b.cost - a.cost || b.tokens - a.tokens);
 
-  const allDays = enumerateDays(startDay, endDay);
+  const allDays = enumerateDays(dailyStart, endDay);
   const daily: UsageDailyPoint[] = allDays.map((date) => {
     const acc = dayAgg.get(date);
     return {
@@ -431,8 +437,7 @@ function summarizeWindow(
       tokens: Math.round(m.tokens),
       sessions: m.sessions.size,
     }))
-    .sort((a, b) => b.cost - a.cost || b.tokens - a.tokens)
-    .slice(0, 50);
+    .sort((a, b) => b.cost - a.cost || b.tokens - a.tokens);
 
   const days: UsageDayRow[] = [...dayAgg.entries()]
     .map(([date, acc]) => {
@@ -581,13 +586,11 @@ export function buildUsageSnapshot(options: {
   for (const r of entries) {
     if (r.day < earliest) earliest = r.day;
   }
-  const minAllowed = shiftIsoDay(today, -364);
-  const startAll = earliest < minAllowed ? minAllowed : earliest;
 
   const windows: Record<UsageRangeKey, UsageWindowSummary> = {
     "7d": summarizeWindow(entries, start7d, today),
     "30d": summarizeWindow(entries, start30d, today),
-    all: summarizeWindow(entries, startAll, today),
+    all: summarizeWindow(entries, earliest, today),
   };
 
   return {

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Archivo_Black, Work_Sans, Space_Mono } from "next/font/google";
 import localFont from "next/font/local";
 import { ThemeProvider } from "@/components/theme-provider";
+import { SITE } from "@/lib/constants";
 import "./globals.css";
 
 const archivoBlack = Archivo_Black({
@@ -50,8 +51,8 @@ const pesoSignHeavy = localFont({
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://bnetpineda.dev";
 
-const description =
-  "Full-Stack Developer in Angeles City, Pampanga, PH — React, Next.js, Node, TypeScript, React Native. Building clean, performant code that endures.";
+const { description } = SITE;
+const siteTitle = `${SITE.name} | ${SITE.role}`;
 
 export const viewport: Viewport = {
   themeColor: [
@@ -63,7 +64,7 @@ export const viewport: Viewport = {
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
-    default: "Mark Bennett Pineda | Full Stack Developer",
+    default: siteTitle,
     template: "%s | Mark Bennett Pineda",
   },
   description,
@@ -73,14 +74,10 @@ export const metadata: Metadata = {
   keywords: [
     "Mark Bennett Pineda",
     "bnetpineda",
+    SITE.role,
     "Full-Stack Developer",
     "Full-Stack Developer Philippines",
-    "React Developer",
-    "Next.js Developer",
-    "Node.js Developer",
-    "React Native",
-    "TypeScript",
-    "Supabase",
+    "LightPhrase",
     "Web Developer",
     "Angeles City",
     "Pampanga",
@@ -92,13 +89,13 @@ export const metadata: Metadata = {
     type: "website",
     locale: "en_US",
     url: siteUrl,
-    siteName: "Mark Bennett Pineda | Full Stack Developer",
-    title: "Mark Bennett Pineda | Full Stack Developer",
+    siteName: siteTitle,
+    title: siteTitle,
     description,
   },
   twitter: {
     card: "summary_large_image",
-    title: "Mark Bennett Pineda | Full Stack Developer",
+    title: siteTitle,
     description,
     creator: "@its_pandesal",
   },
@@ -124,9 +121,9 @@ const jsonLd = {
   name: "Mark Bennett Pineda",
   alternateName: "bnetpineda",
   url: siteUrl,
-  image: `${siteUrl}/opengraph-image`,
+  image: `${siteUrl}/opengraph-image.jpg`,
   email: "mailto:markbennettpineda@gmail.com",
-  jobTitle: "Full-Stack Developer",
+  jobTitle: SITE.role,
   description,
   sameAs: [
     "https://github.com/bnetpineda",

@@ -62,18 +62,22 @@ function DialogContent({
   children,
   showCloseButton = true,
   onEscapeKeyDown,
+  variant = "default",
+  container,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
+  variant?: "default" | "kitchen"
+  container?: React.ComponentProps<typeof DialogPrimitive.Portal>["container"]
 }) {
   useOverlayEscape(onEscapeKeyDown)
   return (
-    <DialogPortal data-slot="dialog-portal">
+    <DialogPortal data-slot="dialog-portal" container={container}>
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"
         onEscapeKeyDown={onEscapeKeyDown}
-        className={cn(
+        className={cn(variant === "kitchen" ? "kitchen-dialog" :
           "group/dialog fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border-2 border-border bg-background p-6 font-normal text-foreground shadow-lg duration-200 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 motion-reduce:animate-none sm:max-w-lg",
           className
         )}

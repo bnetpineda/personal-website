@@ -1,27 +1,29 @@
 import type { Project } from "@/lib/types";
 
+export const LIGHTPHRASE = {
+  title: "LightPhrase",
+  num: "01",
+  role: "Desktop & Web",
+  year: "2026",
+  type: "AI · Productivity",
+  description:
+    "Desktop app that rewrites, translates, replies, and explains selected text in place across any app via a radial shortcut wheel.",
+  tech: ["Electron", "React 19", "TypeScript", "Cloudflare Workers", "Cerebras"],
+  image: "/lightphrase-images/rewrite-in-place.webp",
+  isMobile: false,
+  gallery: [
+    "/lightphrase-images/rewrite-in-place.webp",
+    "/lightphrase-images/site-home.webp",
+    "/lightphrase-images/hero.webp",
+    "/lightphrase-images/actions.webp",
+    "/lightphrase-images/tones.webp",
+    "/lightphrase-images/shortcut.webp",
+  ],
+  demo: "https://lightphrase.com",
+} satisfies Project;
+
 export const PROJECTS: readonly Project[] = [
-  {
-    title: "Lightphrase",
-    num: "01",
-    role: "Desktop & Web",
-    year: "2026",
-    type: "AI · Productivity",
-    description:
-      "Desktop app that rewrites, translates, replies, and explains selected text in place across any app via a radial shortcut wheel.",
-    tech: ["Electron", "React 19", "TypeScript", "Cloudflare Workers", "Cerebras"],
-    image: "/lightphrase-images/rewrite-in-place.webp",
-    isMobile: false,
-    gallery: [
-      "/lightphrase-images/rewrite-in-place.webp",
-      "/lightphrase-images/site-home.webp",
-      "/lightphrase-images/hero.webp",
-      "/lightphrase-images/actions.webp",
-      "/lightphrase-images/tones.webp",
-      "/lightphrase-images/shortcut.webp",
-    ],
-    demo: "https://lightphrase.com",
-  },
+  LIGHTPHRASE,
   {
     title: "Mason",
     num: "02",

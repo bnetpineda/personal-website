@@ -117,6 +117,61 @@ describe("usage snapshot aggregation", () => {
     expect(w30.providers.map((p) => p.id)).toEqual(["claude", "codex", "antigravity"]);
   });
 
+  test("the model index keeps every distinct model even beyond 100 rows", () => {
+    const nowMs = Date.parse("2026-12-01T12:00:00Z");
+    const records = Array.from({ length: 110 }, (_, index): RawUsageRecord => ({
+      timestampMs: nowMs - index,
+      provider: "codex",
+      model: `test-model-${index}`,
+      sessionId: "shared",
+      uncachedInput: 10,
+      cacheRead: 0,
+      cacheWrite: 0,
+      cacheWrite1h: 0,
+      output: 1,
+      speed: "standard",
+    }));
+    const snapshot = buildUsageSnapshot({
+      records, rates: {}, machineId: "test", machineLabel: "Test", timezone: "UTC", nowMs,
+    });
+    const { windows } = aiUsageSnapshotSchema.parse(snapshot);
+    for (const window of Object.values(windows)) {
+      expect(new Set(window.models.map((row) => row.model)).size).toBe(records.length);
+      expect(window.models.reduce((sum, row) => sum + row.tokens, 0)).toBe(1210);
+    }
+  });
+
+  test("all-time figures keep older usage even when daily detail rolls off", () => {
+    const nowMs = Date.parse("2026-12-31T00:00:00Z");
+    const records = Array.from({ length: 405 }, (_, day): RawUsageRecord => ({
+      timestampMs: nowMs - day * 86_400_000,
+      provider: "claude",
+      model: "claude-opus-5-5",
+      sessionId: String(day),
+      uncachedInput: 100_000,
+      cacheRead: 0,
+      cacheWrite: 0,
+      cacheWrite1h: 0,
+      output: 0,
+      speed: "standard",
+    }));
+    const snapshot = buildUsageSnapshot({
+      records, rates: SAMPLE_RATES, machineId: "test", machineLabel: "Test", timezone: "UTC", nowMs,
+    });
+
+    const { all } = aiUsageSnapshotSchema.parse(snapshot).windows;
+    expect(all.totalCost).toBe(162);
+    expect(all.totals.processedTokens).toBe(40_500_000);
+    expect(all.sessionCount).toBe(405);
+    expect(all.providers[0].cost).toBe(all.totalCost);
+    expect(all.daily).toHaveLength(365);
+    expect(all.daily[0].date).toBe("2026-01-01");
+    expect(all.days).toHaveLength(365);
+    expect(all.days[0].date).toBe("2026-12-31");
+    expect(snapshot.windows["7d"].totalCost).toBe(2.8);
+    expect(snapshot.windows["30d"].totalCost).toBe(12);
+  });
+
   test("merges historical backfill buckets cleanly across sliding windows without session collisions", () => {
     const nowMs = Date.parse("2026-11-29T00:00:00.000Z");
     const snapshot = buildUsageSnapshot({

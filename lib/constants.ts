@@ -2,18 +2,18 @@ import type { ContactInfo, SocialLink } from "@/lib/types";
 
 export const SITE = {
   name: "Mark Bennett Pineda",
-  role: "Full-Stack Developer",
+  role: "Vibe Coder",
+  icon: "/tv/sunny-logo.png",
   location: "Angeles City, Pampanga · PH",
   email: "markbennettpineda@gmail.com",
   resume: "/resume.pdf",
-  tagline: "Building clean, performant code that endures and scales.",
+  description: "Mark Bennett Pineda is a Vibe Coder and full-stack developer in Pampanga, Philippines. Explore LightPhrase and get in touch.",
+  themeColor: "#f9d9a6",
 } as const;
 
 export const NAV_LINKS = [
-  { href: "#work", label: "Work" },
-  { href: "#about", label: "About" },
-  { href: "#stack", label: "Stack" },
-  { href: "#usage", label: "Usage" },
+  { href: "#home", label: "Home" },
+  { href: "#work", label: "LightPhrase" },
   { href: "#contact", label: "Contact" },
 ] as const;
 

@@ -31,6 +31,13 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
+        studio: "studio-link",
+        screen: "screen-link",
+        power: "tv-power",
+        recipes: "recipes-link",
+        chef: "chef-replay",
+        cookbook: "cookbook-control",
+        model: "cookbook-model",
         default:
           "border-2 border-border bg-primary text-primary-foreground shadow-sm hover:-translate-0.5 hover:shadow-md active:translate-0.5 active:shadow-none",
         destructive:
@@ -76,6 +83,9 @@ const buttonVariants = cva(
           "max-lg:aria-[current=page]:bg-primary max-lg:aria-[current=page]:px-3 max-lg:aria-[current=page]:text-primary-foreground max-lg:aria-[current=true]:bg-primary max-lg:aria-[current=true]:px-3 max-lg:aria-[current=true]:text-primary-foreground",
       },
       size: {
+        studio: "min-h-11",
+        screen: "min-h-11",
+        power: "min-h-11 min-w-11",
         default: "h-9 px-4 py-2 has-[>svg]:px-3",
         xs: "h-6 gap-1 rounded-md px-2 text-xs has-[>svg]:px-1.5 [&_svg:not([class*='size-'])]:size-3",
         sm: "h-8 gap-1.5 rounded-md px-3 has-[>svg]:px-2.5",

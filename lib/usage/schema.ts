@@ -72,7 +72,8 @@ const windowSummarySchema = z.object({
   totals: totalsSchema,
   costByType: costByTypeSchema,
   costBySpeed: costBySpeedSchema,
-  models: z.array(modelRowSchema).max(100),
+  // Preserve the complete index. The sync route bounds the entire payload.
+  models: z.array(modelRowSchema),
   days: z.array(dayRowSchema).max(400),
 });
 

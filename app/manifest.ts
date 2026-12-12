@@ -1,21 +1,18 @@
 import type { MetadataRoute } from "next";
+import { SITE } from "@/lib/constants";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "Mark Bennett Pineda — Full-Stack Developer",
+    name: `${SITE.name} — ${SITE.role}`,
     short_name: "Mark Pineda",
-    description:
-      "Full-Stack Developer in Angeles City, PH — React, Next.js, Node, TypeScript. Building clean, performant code that endures.",
+    description: SITE.description,
     start_url: "/",
     display: "standalone",
-    background_color: "#F2EFE4",
-    theme_color: "#b6f23a",
+    background_color: SITE.themeColor,
+    theme_color: SITE.themeColor,
     icons: [
-      {
-        src: "/icon.svg",
-        sizes: "any",
-        type: "image/svg+xml",
-      },
+      { src: SITE.icon, sizes: "192x192", type: "image/png" },
+      { src: "/tv/sunny-logo-512.png", sizes: "512x512", type: "image/png" },
     ],
   };
 }

@@ -1,13 +1,22 @@
 # Design system
 
-UI is built from **shadcn/ui components (Radix) in `components/ui`**, themed with the site's
-"Still Building" neo-brutalist palette. App code composes those components and styles itself
+UI is built from **shadcn/ui components (Radix) in `components/ui`**. App code composes those components and styles itself
 only with **theme tokens** and **layout utilities**. These rules are enforced by
 [`@shadcn/lint`](https://github.com/shadcn-ui/lint) via `design-system.lint.json` (run `bun run lint`).
 
-Scope: everything under `app/admin/**` (and any new UI). The public one-pager
-(`components/sections/*`, `.site` classes in `app/globals.css`) predates the system; migrate a
-piece to these rules when you touch it.
+The rules apply to `app/(site)/**`, `app/admin/**` and new UI. The public portfolio uses a fixed
+cream and navy palette scoped to `[data-portfolio]` in `app/portfolio.css`. Use the `channels`
+Tabs variant for navigation and the `studio`, `screen` and `power` Button variants for its controls.
+The 3D cabinet and the static fallback share the same 900 × 770 front view. Position its controls
+relative to that view so they stay aligned as the television rotates.
+
+The `recipes` Button opens the `kitchen` Dialog inside the public theme, outside the rotating TV.
+Its `chef` replay, `cookbook` controls and `model` rows use the tokens in `app/kitchen.css`.
+Keep model names, tokens and estimated USD costs for the selected period as accessible text.
+Load the Blender artwork when the book opens. Reduced motion uses the still chef and lettering
+and keeps manual navigation available.
+
+The admin keeps the "Still Building" palette and light/dark themes described below.
 
 ## 1. Tokens (app/globals.css)
 

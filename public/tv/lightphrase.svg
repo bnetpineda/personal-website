@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 32" width="120" height="96" shape-rendering="crispEdges">
+  <title>LightPhrase editing selected words in a desktop window</title>
+  <style>
+    .ink { fill: #080e20 }
+    .navy { fill: #20377e }
+    .blue { fill: #2d5bce }
+    .azure { fill: #4f96ff }
+    .rim { fill: #62eafa }
+    .rim-shadow { fill: #328ec8 }
+    .shadow { fill: #46598b }
+    .steel { fill: #7796c4 }
+    .silver { fill: #a7c9ea }
+    .shine { fill: #d5eeff }
+    .white { fill: #f3ffff }
+    .cream { fill: #fff1ae }
+    .amber { fill: #ffc64e }
+    .orange { fill: #ff7b23 }
+    .ember { fill: #df411b }
+    .copper { fill: #982e21 }
+    @media (prefers-reduced-motion: no-preference) {
+      #glint { animation: glint 3.6s steps(1) infinite }
+      @keyframes glint {
+        0%, 12%, 23% { opacity: 1 }
+        8%, 19% { opacity: 0 }
+      }
+    }
+  </style>
+
+  <g id="window">
+    <path class="ink" d="M4 3H32V4H34V5H35V28H34V30H32V31H4V30H2V29H1V5H2V4H4Z"/>
+    <path class="navy" d="M4 4H32V5H33V6H34V28H33V29H32V30H4V29H3V28H2V5H4Z"/>
+    <path class="steel" d="M4 4H32V5H33V28H32V29H4V28H2V5H4Z"/>
+    <path class="silver" d="M4 4H31V5H32V27H31V28H3V27H2V5H4Z"/>
+    <path class="shine" d="M4 4H30V5H4V6H3V27H2V5H4ZM3 27H16V28H3Z"/>
+    <path class="white" d="M4 4H14V5H4ZM2 6H3V12H2ZM3 27H8V28H3Z"/>
+    <path class="rim-shadow" d="M33 11H34V28H33ZM28 29H32V30H28Z"/>
+    <path class="rim" d="M33 12H34V23H33ZM32 27H33V28H32Z"/>
+  </g>
+
+  <g id="title-bar">
+    <path class="navy" d="M3 6H4V5H31V6H32V11H3Z"/>
+    <path class="blue" d="M3 6H4V5H31V6H32V10H3Z"/>
+    <path class="azure" d="M4 5H28V6H25V7H23V8H21V9H19V10H3V6H4Z"/>
+    <path class="silver" d="M4 5H20V6H4Z"/>
+    <path class="navy" d="M5 7H8V10H5ZM9 7H12V10H9ZM13 7H16V10H13Z"/>
+    <path class="ember" d="M5 7H7V9H5Z"/>
+    <path class="orange" d="M5 7H7V8H5Z"/>
+    <path class="amber" d="M9 7H11V9H9Z"/>
+    <path class="cream" d="M9 7H11V8H9Z"/>
+    <path class="rim" d="M13 7H15V9H13Z"/>
+    <path class="white" d="M13 7H15V8H13Z"/>
+    <path class="silver" d="M23 8H26V9H23ZM27 7H30V9H27Z"/>
+  </g>
+
+  <g id="document">
+    <path class="shadow" d="M4 11H31V26H4Z"/>
+    <path class="silver" d="M5 11H31V25H5Z"/>
+    <path class="white" d="M5 12H30V25H5Z"/>
+    <path class="shine" d="M5 24H30V25H5ZM28 12H30V24H29V16H28Z"/>
+    <path class="steel" d="M7 13H12V15H7ZM13 13H19V15H13ZM7 22H14V23H7ZM15 22H18V23H15Z"/>
+    <path class="amber" d="M6 16H26V21H6Z"/>
+    <path class="orange" d="M6 17H26V21H6Z"/>
+    <path class="ember" d="M6 20H26V21H6Z"/>
+    <path class="white" d="M7 17H10V19H7ZM11 17H17V19H11ZM18 17H23V19H18Z"/>
+  </g>
+
+  <g id="caret">
+    <path class="shadow" d="M21 14H30V17H28V23H30V25H21V23H24V17H21Z"/>
+    <path class="ink" d="M20 12H25V13H27V12H32V16H29V17H28V22H29V23H32V27H27V26H25V27H20V23H23V22H24V17H23V16H20Z"/>
+    <path class="copper" d="M21 13H25V14H27V13H31V15H28V16H27V23H28V24H31V26H27V25H25V26H21V24H24V23H25V16H24V15H21Z"/>
+    <path class="orange" d="M21 13H25V14H27V13H31V15H28V16H27V23H28V24H31V25H27V24H25V25H21V24H24V23H25V16H24V15H21Z"/>
+    <path class="amber" d="M21 13H25V14H27V13H30V14H27V15H26V23H25V15H24V14H21ZM21 24H24V25H21ZM28 24H30V25H28Z"/>
+    <path class="cream" d="M21 13H24V14H21ZM25 15H26V19H25ZM21 24H23V25H21Z"/>
+  </g>
+
+  <g id="spark">
+    <path class="ink" d="M32 0H35V3H36V4H37V5H40V8H37V9H36V10H35V13H32V10H31V9H30V8H27V5H30V4H31V3H32Z"/>
+    <path class="orange" d="M33 1H34V4H35V5H36V6H39V7H36V8H35V9H34V12H33V9H32V8H31V7H28V6H31V5H32V4H33Z"/>
+    <path class="amber" d="M33 1H34V4H35V5H36V6H38V7H35V8H34V10H33V9H32V8H31V7H28V6H31V5H32V4H33Z"/>
+    <path class="cream" d="M33 3H34V5H35V6H36V7H35V8H34V9H33V8H32V7H30V6H32V5H33Z"/>
+    <path class="white" d="M33 5H34V6H35V7H32V6H33Z"/>
+  </g>
+  <g id="glint">
+    <path class="amber" d="M37 15H38V17H40V18H38V20H37V18H35V17H37Z"/>
+    <path class="white" d="M37 17H38V18H37Z"/>
+  </g>
+</svg>

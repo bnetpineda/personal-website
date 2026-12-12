@@ -36,6 +36,7 @@ const tabsListVariants = cva(
   {
     variants: {
       variant: {
+        channels: "tv-channels",
         default:
           "gap-0.5 rounded-md border-2 border-border bg-card p-0.5 group-data-[orientation=horizontal]/tabs:h-9 pointer-coarse:group-data-[orientation=horizontal]/tabs:h-auto",
         line: "w-full max-w-full justify-start gap-1 overflow-x-auto border-b border-border/15 bg-transparent [scrollbar-width:none]",
@@ -71,6 +72,7 @@ function TabsTrigger({
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
       className={cn(
+        "group-data-[variant=channels]/tabs-list:tv-channel",
         "relative inline-flex pointer-coarse:min-h-11 shrink-0 items-center justify-center gap-1.5 border border-transparent px-3 py-1 font-sans text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors outline-none group-data-[orientation=vertical]/tabs:w-full group-data-[orientation=vertical]/tabs:justify-start hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 data-[state=active]:font-bold data-[state=active]:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         // Segmented: the chosen segment is lime with an ink edge.
         "group-data-[variant=default]/tabs-list:h-full group-data-[variant=default]/tabs-list:flex-1 group-data-[variant=default]/tabs-list:rounded-sm group-data-[variant=default]/tabs-list:data-[state=active]:border-border group-data-[variant=default]/tabs-list:data-[state=active]:bg-primary group-data-[variant=default]/tabs-list:data-[state=active]:text-primary-foreground",
