@@ -10,6 +10,13 @@ Tabs variant for navigation and the `studio`, `screen` and `power` Button varian
 The 3D cabinet and the static fallback share the same 900 × 770 front view. Position its controls
 relative to that view so they stay aligned as the television rotates.
 
+The TV has four text-only keys: Home, LightPhrase, About and Contact. The key widths in
+`tv/geometry.ts` match the `tv-channels` grid, and `public/tv/cabinet.webp` is a capture of the
+renderer's canvas (960px stage, TV off), so moving a key means capturing it again. Retake
+`app/opengraph-image.jpg` when the keys or the Home screen change. About shows the photos and clips
+listed in `lib/data/about.ts`. Clips are silent, play on their own only while About is on screen
+and motion is allowed, and always have a Pause/Play button.
+
 The `recipes` Button opens the `kitchen` Dialog inside the public theme, outside the rotating TV.
 Its `chef` replay, `cookbook` controls and `model` rows use the tokens in `app/kitchen.css`.
 Keep model names, tokens and estimated USD costs for the selected period as accessible text.

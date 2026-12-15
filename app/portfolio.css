@@ -17,6 +17,7 @@
   --phosphor: #edfcff;
   --signal: #79eaf1;
   --standby: #6bffbc;
+  --blush: #ff9bd2;
   --screen-blue: #092537;
   --tube-edge: #020916;
   --chrome-light: #fffbed;
@@ -201,7 +202,8 @@
 }
 @utility tv-channels {
   /* Centred at (450, 656) on the front. The whole area over each
-     moving key is clickable, including the narrow seams between keys. */
+     moving key is clickable, including the narrow seams between keys.
+     The columns follow the key widths in tv/geometry.ts. */
   &:is([data-variant="channels"], nav) {
     position: absolute;
     left: 17.66667%;
@@ -209,7 +211,7 @@
     width: 64.66667%;
     height: max(44px, 9.33333cqw);
     display: grid;
-    grid-template-columns: 170fr 228fr 184fr;
+    grid-template-columns: 116fr 198fr 120fr 148fr;
     transform: translateY(-50%);
     transform-style: preserve-3d;
     pointer-events: none;
@@ -236,14 +238,10 @@
     transition: none;
     transform-style: preserve-3d;
     & > span {
-      display: inline-flex;
-      align-items: center;
-      gap: .85cqw;
       pointer-events: none;
       transform: translate3d(0, -1.04cqw, 2.6667cqw);
       text-shadow: 0 .15cqw var(--chrome-light);
     }
-    & svg { width: 2.6cqw; height: 2.6cqw; }
     &[data-lit="true"] {
       color: var(--phosphor);
       & > span {
@@ -264,13 +262,12 @@
       box-shadow: 0 0 0 .45cqw var(--tube-edge);
       z-index: 1;
     }
-    @container (width < 30rem) {
-      font-size: max(.6875rem, 3.35cqw);
-      & svg { display: none; }
-    }
-    @container (width < 18rem) { font-size: .625rem; }
+    /* Four legends at 11px need a cabinet of 20rem; a 320px phone has 18.2rem
+       and a 280px folded cover screen 16rem. */
+    @container (width < 20rem) { font-size: .625rem; }
+    @container (width < 17rem) { font-size: .5625rem; }
   }
-  /* The still cabinet has all three keycaps in their raised position. */
+  /* The still cabinet has all four keycaps in their raised position. */
   .tv-stage:not([data-rendered]) &[data-lit="true"] {
     &::before, &::after { content: ""; position: absolute; }
     &::before {
@@ -291,7 +288,8 @@
     }
     --pilot: var(--signal);
     &:nth-child(2) { --pilot: var(--standby); }
-    &:nth-child(3) { --pilot: var(--warm-pixel); }
+    &:nth-child(3) { --pilot: var(--blush); }
+    &:nth-child(4) { --pilot: var(--warm-pixel); }
   }
 }
 
@@ -517,6 +515,7 @@
   color: var(--signal);
   margin-top: .95cqw;
   [data-usage="true"] & { font-size: 4.75cqw; }
+  & span { color: var(--warm-pixel); }
 }
 @utility tv-usage {
   width: 73cqw;
@@ -597,6 +596,92 @@
   @container (width < 19rem) { font-size: .75rem; }
   &:hover { text-decoration: underline; }
   &:focus-visible { outline-offset: 0; }
+}
+/* About: one portrait picture or clip at a time, its caption and the arrows. */
+@utility tv-album {
+  display: flex;
+  gap: 4.5cqw;
+  text-align: left;
+}
+@utility tv-photo {
+  position: relative;
+  flex: none;
+  align-self: center;
+  width: 28cqw;
+  aspect-ratio: 3 / 4;
+  border-radius: 2.2cqw;
+  overflow: hidden;
+  background: var(--tube-edge);
+  box-shadow:
+    0 0 0 max(1px, .27cqw) color-mix(in srgb, var(--signal) 38%, transparent),
+    0 0 3.5cqw color-mix(in srgb, var(--signal) 22%, transparent);
+  & img, & video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  &[data-focus="top"] :is(img, video) { object-position: 50% 0; }
+  @media (prefers-reduced-motion: no-preference) { animation: tune-in .32s ease-out; }
+}
+@utility tv-clip-control {
+  position: absolute;
+  right: .8cqw;
+  bottom: .8cqw;
+  display: grid;
+  place-items: center;
+  width: max(44px, 7cqw);
+  aspect-ratio: 1;
+  border-radius: 100%;
+  background: color-mix(in srgb, var(--glass) 74%, transparent);
+}
+/* As tall as the picture, with the arrows at its foot: they stay put as captions change. */
+@utility tv-album-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 38cqw;
+  padding-top: .6cqw;
+}
+@utility tv-kicker {
+  color: var(--signal);
+  font-size: max(.6875rem, 2.65cqw);
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+@utility tv-caption {
+  margin-top: 1.6cqw;
+  @media (prefers-reduced-motion: no-preference) { animation: tune-in .32s ease-out; }
+}
+@utility tv-caption-title {
+  font: 400 7cqw/.95 var(--font-pixel), monospace;
+  text-wrap: balance;
+  text-shadow: 0 0 2cqw color-mix(in srgb, var(--signal) 32%, transparent);
+}
+@utility tv-caption-detail {
+  margin-top: 1cqw;
+  font-size: max(.8125rem, 3.2cqw);
+  font-weight: 500;
+  line-height: 1.21;
+  @container (width < 19rem) { font-size: .75rem; line-height: 1.12; }
+}
+@utility tv-pager {
+  display: flex;
+  align-items: center;
+  /* The arrow's tap area reaches past its glyph; line the glyph up with the text. */
+  margin: auto 0 -1cqw -1cqw;
+  padding-top: 1.4cqw;
+  & p {
+    min-width: 3.4em;
+    text-align: center;
+    font-size: max(.6875rem, 2.65cqw);
+    font-weight: 650;
+    letter-spacing: .06em;
+    font-variant-numeric: tabular-nums;
+  }
 }
 @utility screen-link {
   &[data-variant="screen"] {

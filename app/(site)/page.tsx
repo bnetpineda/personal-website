@@ -9,11 +9,16 @@ import { getPortfolioUsage } from "./_components/usage";
 // Successful usage syncs also invalidate this page immediately.
 export const revalidate = 300;
 
+const linkedin = SOCIAL_LINKS.find(({ platform }) => platform === "linkedin")!;
+
 export default async function Home() {
   const usage = await getPortfolioUsage();
   return (
     <>
-      <Television name={SITE.name} role={SITE.role} projectUrl={LIGHTPHRASE.demo} email={SITE.email} usage={usage} />
+      <Television
+        name={SITE.name} role={SITE.role} projectUrl={LIGHTPHRASE.demo} profileUrl={linkedin.href}
+        email={SITE.email} usage={usage}
+      />
       <footer className="portfolio-footer">
         <div className="flex items-center gap-2">
           <Globe2 aria-hidden="true" className="size-4" />

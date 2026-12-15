@@ -11,14 +11,18 @@ export const materials = {
   key: 5,
   home: 6,
   work: 7,
-  contact: 8,
+  about: 8,
+  contact: 9,
 } as const;
 
-// The legends sit on the same projected face, in the 170:228:184 grid in tv-channels.
+// The legends sit on the same projected face, in the 116:198:120:148 grid in tv-channels:
+// each column is its key plus half of the 6-unit seam on either side. The widths leave
+// even padding round each label at its 11px phone size, where LightPhrase is tightest.
 export const presets = [
-  { x: 244, width: 164, material: materials.home },
-  { x: 443, width: 222, material: materials.work },
-  { x: 649, width: 178, material: materials.contact },
+  { x: 217, width: 110, material: materials.home },
+  { x: 374, width: 192, material: materials.work },
+  { x: 533, width: 114, material: materials.about },
+  { x: 667, width: 142, material: materials.contact },
 ] as const;
 export const powerX = 813;
 

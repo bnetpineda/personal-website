@@ -11,7 +11,7 @@ layout(location = 2) in float material;
 
 uniform vec2 angles;
 uniform float press;
-uniform vec3 travel;
+uniform vec4 travel;
 out vec3 point;
 out vec3 N;
 out vec3 view;
@@ -48,13 +48,13 @@ in vec3 N;
 in vec3 view;
 flat in int finish;
 uniform int lamps;
-uniform vec3 travel;
+uniform vec4 travel;
 out vec4 result;
 
 const vec3 night = vec3(.021, .057, .116);
 const vec3 sky = vec3(.50, .69, .885);
 const vec3 cobalt = vec3(.105, .455, .735);
-const vec3 lamp[3] = vec3[3](vec3(.09, .89, 1.), vec3(.11, 1., .59), vec3(1., .61, .11));
+const vec3 lamp[4] = vec3[4](vec3(.09, .89, 1.), vec3(.11, 1., .59), vec3(1., .37, .72), vec3(1., .61, .11));
 
 float box(vec2 p, vec2 b, float r) {
   vec2 d = abs(p) - b + r;
@@ -124,7 +124,7 @@ vec3 enamel(vec3 n, vec3 r, float fresnel) {
   return paint;
 }
 vec3 preset(vec3 n, vec3 r) {
-  const vec3 centers = vec3(${presets.map(({ x }) => x + ".").join(", ")});
+  const vec4 centers = vec4(${presets.map(({ x }) => x + ".").join(", ")});
   int index = finish - ${surface.home};
   bool lit = (lamps & (1 << index)) != 0;
   float hover = clamp(-travel[index] / .16, 0., 1.);

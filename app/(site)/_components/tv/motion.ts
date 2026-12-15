@@ -1,3 +1,4 @@
+import { presets } from "./geometry";
 import { createRenderer } from "./renderer";
 import { camera } from "./studio";
 
@@ -26,7 +27,7 @@ export function mountTelevision(
   const floor = layer(shadow);
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   let lamps = initialLamps;
-  const keys = new Float32Array([1, 2, 4].map((bit) => Number(Boolean(lamps & bit))));
+  const keys = new Float32Array(presets.map((_, i) => Number(Boolean(lamps & (1 << i)))));
   const buttons = Array.from(face.querySelectorAll('[role="tab"]'));
   let hover = -1;
   let width = stage.clientWidth;

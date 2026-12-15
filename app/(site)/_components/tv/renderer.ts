@@ -64,7 +64,7 @@ export function createRenderer(canvas: HTMLCanvasElement) {
       gl.uniform2f(angles, yaw, pitch);
       gl.uniform1i(indicators, lamps);
       gl.uniform1f(press, depth);
-      gl.uniform3fv(keys, travel);
+      gl.uniform4fv(keys, travel);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.drawElements(gl.TRIANGLES, indices.length, gl.UNSIGNED_SHORT, 0);
     },

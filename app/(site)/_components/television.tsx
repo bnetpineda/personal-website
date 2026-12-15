@@ -6,6 +6,7 @@ import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Copy, Volume2, VolumeX 
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SITE } from "@/lib/constants";
+import { AboutChannel } from "./about-channel";
 import { ClayName } from "./clay-name";
 import { ModelKitchen } from "./model-kitchen";
 import { play } from "./sound";
@@ -13,20 +14,15 @@ import { swipeDirection } from "./tv/swipe";
 import type { mountTelevision } from "./tv/motion";
 import type { UsageSummary } from "./usage";
 
+// One keycap per channel, in the order of the presets in tv/geometry.ts.
 const channels = [
-  { id: "home", label: "Home", glyph: "M7 1h2v2h2v2h2v2h2v2h-2v6H9v-5H7v5H3V9H1V7h2V5h2V3h2z" },
-  { id: "work", label: "LightPhrase", glyph: "M1 2h5v1h2v1h7v2H3v1h13l-2 7H0V3h1z" },
-  { id: "contact", label: "Contact", glyph: "M0 3h16v11H0zm2 2v1h2V5zm2 1v2h2V6zm2 2v2h4V8zm4-2v2h2V6zm2-1v1h2V5z" },
+  { id: "home", label: "Home" },
+  { id: "work", label: "LightPhrase" },
+  { id: "about", label: "About" },
+  { id: "contact", label: "Contact" },
 ] as const;
 type Channel = (typeof channels)[number]["id"];
-
-function ChannelIcon({ glyph }: { glyph: string }) {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 16 16" fill="currentColor" fillRule="evenodd">
-      <path d={glyph} />
-    </svg>
-  );
-}
+const allLamps = (1 << channels.length) - 1;
 
 function UsageDisplay({ usage, onFlip, reduced, soundButton }: {
   usage: UsageSummary;
@@ -177,7 +173,7 @@ function Startup({ mode, onLight, onDone }: {
       <div className="tv-loader">
         <span />
         <strong />
-        {[1, 3, 7].map((lit) => (
+        {[1, 3, allLamps].map((lit) => (
           <div key={lit} className="tv-meter" onAnimationEnd={(event) => {
             if (event.animationName === "tv-fill") onLight(lit);
           }} />
@@ -198,10 +194,13 @@ interface TelevisionProps {
   role: string;
   email: string;
   projectUrl: string;
+  /** Where the About key leads when scripts are off and the photos can't play. */
+  profileUrl: string;
   usage: UsageSummary | null;
 }
 
-export function Television({ name, role, email, projectUrl, usage }: TelevisionProps) {
+export function Television({ name, role, email, projectUrl, profileUrl, usage }: TelevisionProps) {
+  const links: Record<Channel, string> = { home: "/", work: projectUrl, about: profileUrl, contact: `mailto:${email}` };
   const [channel, setChannel] = useState<Channel>("home");
   const [on, setOn] = useState(true);
   const [boot, setBoot] = useState<Boot | null>("intro");
@@ -344,23 +343,20 @@ export function Television({ name, role, email, projectUrl, usage }: TelevisionP
         <Tabs value={channel} onValueChange={(id) => tune(id as Channel)} className="items-center">
           <Cabinet lamps={lamps}>
             <TabsList aria-label="TV channels" variant="channels">
-              {channels.map(({ id, label, glyph }, i) => (
+              {channels.map(({ id, label }, i) => (
                 <TabsTrigger
                   key={id} value={id} data-lit={Boolean(lamps & (1 << i))}
                   onClick={() => { if (!on || boot) tune(id); }}
                 >
-                  <span><ChannelIcon glyph={glyph} />{label}</span>
+                  <span>{label}</span>
                 </TabsTrigger>
               ))}
             </TabsList>
             <noscript>
               <nav className="tv-channels" aria-label="TV links">
-                {channels.map(({ id, label, glyph }) => (
-                  <a
-                    key={id} className="tv-channel" data-lit={id === "home"}
-                    href={id === "home" ? "/" : id === "work" ? projectUrl : `mailto:${email}`}
-                  >
-                    <span><ChannelIcon glyph={glyph} />{label}</span>
+                {channels.map(({ id, label }) => (
+                  <a key={id} className="tv-channel" data-lit={id === "home"} href={links[id]}>
+                    <span>{label}</span>
                   </a>
                 ))}
               </nav>
@@ -384,7 +380,7 @@ export function Television({ name, role, email, projectUrl, usage }: TelevisionP
                       </picture>
                       <div>
                         <h2 className="tv-greeting">Hello, world!<span className="tv-cursor" aria-hidden="true" /></h2>
-                        <p className="tv-role">I’m a {role}</p>
+                        <p className="tv-role"><span>Ahhh yess,</span> a {role}</p>
                       </div>
                     </div>
                     {usage && <UsageDisplay usage={usage} onFlip={flip} reduced={reduced} soundButton={soundButton} />}
@@ -402,6 +398,11 @@ export function Television({ name, role, email, projectUrl, usage }: TelevisionP
                         Visit LightPhrase <ArrowUpRight aria-hidden="true" />
                       </a>
                     </Button>
+                  </div>
+                </TabsContent>
+                <TabsContent value="about" forceMount hidden={channel !== "about"}>
+                  <div className="tv-program">
+                    <AboutChannel active={on && !boot && channel === "about"} reduced={reduced} onFlip={flip} />
                   </div>
                 </TabsContent>
                 <TabsContent value="contact" forceMount hidden={channel !== "contact"}>
