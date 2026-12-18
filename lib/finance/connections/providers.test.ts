@@ -3,6 +3,7 @@ import { describe, expect, mock, test } from "bun:test";
 // Next enforces this boundary at build time; Bun exercises the server provider code here.
 mock.module("server-only", () => ({}));
 const { fetchAccountSnapshot } = await import("./providers");
+const { BINANCE_ORIGIN } = await import("./http");
 import type { ProviderIO } from "./providers";
 import { flexFixture } from "./fixtures";
 
@@ -16,6 +17,7 @@ describe("account API workflows", () => {
       ...baseIO,
       quotes: async () => new Map([["tether", { prices: { usd: 0.99 }, asOf: new Date() }]]),
       json: async (url, headers) => {
+        expect(url.origin).toBe(BINANCE_ORIGIN);
         calls.push(url.pathname);
         if (url.searchParams.has("signature")) {
           const query = new URLSearchParams(url.searchParams);

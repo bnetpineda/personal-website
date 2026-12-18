@@ -39,8 +39,11 @@ previous balance snapshot, and requires reviewing inclusion again.
 
 Create a system-generated HMAC key in Binance API Management. Enable Reading, and disable
 trading, transfers, margin, futures, options and withdrawals. The connection checks the key's
-permissions before reading balances. If the key uses IP restrictions, allow the hosting
-server's egress IP; do not enable trading permissions to work around an access error.
+permissions before reading balances. Leave the key without IP restrictions: a Cloudflare Worker has
+no fixed address to allow. Do not enable trading permissions to work around an access error.
+
+Requests go to `api-gcp.binance.com`, one of the API addresses Binance documents. Its firewall answers
+403 to everything a Cloudflare Worker sends to `api.binance.com`, whatever the key.
 
 The sync retrieves Spot free + locked balances, all pages of Simple Earn Flexible positions,
 and all pages of Simple Earn Locked positions (up to 1,000 per product type). A failure or

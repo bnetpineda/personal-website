@@ -2,7 +2,15 @@ import "server-only";
 import { request as send } from "node:https";
 import { ConnectionError } from "./types";
 
-const HOSTS = new Set(["api.binance.com", "ndcdyn.interactivebrokers.com", "api.hyperliquid.xyz"]);
+/**
+ * Where Binance is read. Its firewall answers 403 to everything a Cloudflare Worker sends to api.binance.com or to
+ * api1 through api4. api-gcp is another of the addresses Binance documents, with the same endpoints, and lets a Worker in.
+ */
+export const BINANCE_ORIGIN = "https://api-gcp.binance.com";
+/** Names the app to the services it reads. A Worker adds no User-Agent of its own, and CoinGecko refuses a request without one. */
+export const USER_AGENT = "PersonalFinanceDashboard/1.0";
+
+const HOSTS = new Set([new URL(BINANCE_ORIGIN).hostname, "ndcdyn.interactivebrokers.com", "api.hyperliquid.xyz"]);
 /** Hyperliquid's public read queries are POSTs. Nothing else may send a body, its /exchange endpoint included. */
 const POST_URL = "https://api.hyperliquid.xyz/info";
 
@@ -15,7 +23,7 @@ export function readText(url: URL, headers: Record<string, string> = {}, signal?
   return new Promise((resolve, reject) => {
     const request = transport(url, {
       method: body === undefined ? "GET" : "POST",
-      headers: { accept: "application/json, application/xml, text/plain", "User-Agent": "PersonalFinanceDashboard/1.0", ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers },
+      headers: { accept: "application/json, application/xml, text/plain", "User-Agent": USER_AGENT, ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers },
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000),
     }, (response) => {
       const status = response.statusCode ?? 0;

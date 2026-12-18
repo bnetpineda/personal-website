@@ -1,5 +1,6 @@
 import "server-only";
 import { env } from "@/lib/env";
+import { USER_AGENT } from "./connections/http";
 
 /*
  * External quote/FX providers. Every call has a timeout and is never cached; callers treat
@@ -19,7 +20,7 @@ export interface Quote {
 
 async function getJson(url: string, headers: Record<string, string> = {}): Promise<{ status: number; body: unknown }> {
   const res = await fetch(url, {
-    headers: { accept: "application/json", ...headers },
+    headers: { accept: "application/json", "User-Agent": USER_AGENT, ...headers },
     cache: "no-store",
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });

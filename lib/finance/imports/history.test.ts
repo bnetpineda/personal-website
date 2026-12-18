@@ -45,7 +45,7 @@ describe("Wise closing balances", () => {
 const pair = { symbol: "BTCUSDT", baseAsset: "BTC", quoteAsset: "USDT" };
 test("public market metadata never receives a signature, timestamp or API key", async () => {
   const io: ProviderIO = { json: async (url, headers) => {
-    expect(url.href).toBe("https://api.binance.com/api/v3/exchangeInfo?symbol=BTCUSDT");
+    expect(url.href).toBe("https://api-gcp.binance.com/api/v3/exchangeInfo?symbol=BTCUSDT");
     expect(headers).toEqual({});
     return { symbols: [pair] };
   }, text: async () => "", pause: async () => {}, quotes: async () => new Map() };

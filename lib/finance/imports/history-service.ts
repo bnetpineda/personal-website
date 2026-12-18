@@ -5,6 +5,7 @@ import { getDb } from "@/lib/db";
 import { accountConnections, investmentSyncs } from "@/lib/db/schema";
 import { env } from "@/lib/env";
 import { openCredentials } from "../connections/crypto";
+import { BINANCE_ORIGIN } from "../connections/http";
 import { binanceReader, defaultIO, type ProviderIO } from "../connections/providers";
 import { ConnectionError, type ConnectionSnapshot, type Credentials } from "../connections/types";
 import { identifier } from "./provider-parsers";
@@ -25,7 +26,7 @@ export const historySetupSchema = z.object({ from: z.iso.date(), pairs: z.string
 
 /** Exchange information is public; Binance rejects extra signed-request parameters here. */
 export async function fetchSpotPair(symbol: string, signal: AbortSignal, io: ProviderIO = defaultIO) {
-  const url = new URL("https://api.binance.com/api/v3/exchangeInfo");
+  const url = new URL(`${BINANCE_ORIGIN}/api/v3/exchangeInfo`);
   url.searchParams.set("symbol", symbol);
   const info = z.object({ symbols: z.array(pairSchema) }).parse(await io.json(url, {}, signal));
   if (info.symbols.length !== 1 || info.symbols[0].symbol !== symbol) throw new ImportError(`Binance could not identify ${symbol}. Check the pair or use an archive export for delisted markets.`);
@@ -65,7 +66,7 @@ export async function startHeldSpotHistory(io: ProviderIO = defaultIO, loadConne
   const { uid } = z.object({ uid: identifier }).parse(await signed("/api/v3/account", { omitZeroBalances: "true" }));
   const accountKey = `uid:${uid}`;
   if (accountKey !== row.snapshot.accountKey) throw new ImportError("The Binance account changed. Sync balances before importing its trade costs.");
-  const tickers = z.array(z.object({ symbol: z.string() })).parse(await io.json(new URL("https://api.binance.com/api/v3/ticker/price"), {}, AbortSignal.timeout(10_000)));
+  const tickers = z.array(z.object({ symbol: z.string() })).parse(await io.json(new URL(`${BINANCE_ORIGIN}/api/v3/ticker/price`), {}, AbortSignal.timeout(10_000)));
   const selection = heldUsdtPairs(row.snapshot.positions, tickers.map((t) => t.symbol));
   if (!selection.pairs.length) throw new ImportError("No supported USDT Spot pairs were found. Add the pairs you traded in Investment history.");
   const jobs = await saveHistoryStreams(selection.pairs.map((symbol) => ({ accountKey, scope: `spot:${symbol}`, fromDate: "2017-07-14", toDate: utcYesterday(), cursor: "0" })), row.encryptedCredentials);

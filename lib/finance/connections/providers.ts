@@ -3,13 +3,12 @@ import { createHmac } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { fetchCoinGeckoPrices } from "../prices";
-import { readJson, readText } from "./http";
+import { BINANCE_ORIGIN, readJson, readText } from "./http";
 import { BINANCE_MISSING_PRICE_WARNING, removeBinanceEarnReceipts } from "./binance-positions";
 import { hyperliquidSnapshot } from "./hyperliquid";
 import { assertReadOnlyBinance, flexResponse, parseBinanceBalances, parseEarnPage, parseIbkrStatement } from "./parsers";
 import { ConnectionError, snapshotSchema, type ConnectedPosition, type ConnectionSnapshot, type Credentials } from "./types";
 
-const BINANCE = "https://api.binance.com";
 const FLEX = "https://ndcdyn.interactivebrokers.com/AccountManagement/FlexWebService/";
 const HYPERLIQUID = "https://api.hyperliquid.xyz/info";
 
@@ -23,13 +22,13 @@ export const defaultIO: ProviderIO = { json: readJson, text: readText, quotes: f
   pause: async (ms, signal) => { await delay(ms, undefined, { signal }); } };
 
 export async function binanceReader(credentials: Extract<Credentials, { provider: "binance" }>, signal: AbortSignal, io: ProviderIO) {
-  const time = z.object({ serverTime: z.number().int().positive() }).parse(await io.json(new URL(`${BINANCE}/api/v3/time`), {}, signal));
+  const time = z.object({ serverTime: z.number().int().positive() }).parse(await io.json(new URL(`${BINANCE_ORIGIN}/api/v3/time`), {}, signal));
   const offset = time.serverTime - Date.now();
   /** `callSignal` lets one reader serve the snapshot and then the history, each with its own time limit. */
   const signed = (path: string, params: Record<string, string> = {}, callSignal: AbortSignal = signal) => {
     const query = new URLSearchParams({ ...params, recvWindow: "10000", timestamp: String(Date.now() + offset) });
     query.set("signature", createHmac("sha256", credentials.apiSecret).update(query.toString()).digest("hex"));
-    return io.json(new URL(`${BINANCE}${path}?${query}`), { "X-MBX-APIKEY": credentials.apiKey }, callSignal);
+    return io.json(new URL(`${BINANCE_ORIGIN}${path}?${query}`), { "X-MBX-APIKEY": credentials.apiKey }, callSignal);
   };
   assertReadOnlyBinance(await signed("/sapi/v1/account/apiRestrictions"));
   return signed;
@@ -66,7 +65,7 @@ export async function binanceSnapshot(signed: BinanceReader, signal: AbortSignal
   const [account, flexible, locked, rawTickers, tether] = await Promise.all([
     signed("/api/v3/account", { omitZeroBalances: "true" }),
     earn("flexible"), earn("locked"),
-    io.json(new URL(`${BINANCE}/api/v3/ticker/price`), {}, signal),
+    io.json(new URL(`${BINANCE_ORIGIN}/api/v3/ticker/price`), {}, signal),
     // CoinGecko often rate-limits shared server IPs; that alone must not fail the balances.
     io.quotes(["tether"], ["USD"]).catch(() => new Map<string, { prices: Record<string, number>; asOf: Date }>()),
   ]);

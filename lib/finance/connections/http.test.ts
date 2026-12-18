@@ -32,18 +32,20 @@ function fakeTransport(status: number, chunks: string[] = [], sent: Sent[] = [])
   return { transport, sent };
 }
 
-const binance = new URL("https://api.binance.com/api/v3/time");
+const binance = new URL("https://api-gcp.binance.com/api/v3/time");
 const info = new URL("https://api.hyperliquid.xyz/info");
 
 describe("readText guards", () => {
   test("only the three provider hosts, over plain https, with no port or credentials", () => {
     const { transport } = fakeTransport(200, ["ok"]);
     for (const bad of [
-      "http://api.binance.com/api/v3/time",
+      "http://api-gcp.binance.com/api/v3/time",
       "https://evil.example.com/api",
-      "https://api.binance.com.evil.example/",
-      "https://api.binance.com:8443/api/v3/time",
-      "https://user:pass@api.binance.com/api/v3/time",
+      "https://api-gcp.binance.com.evil.example/",
+      "https://api-gcp.binance.com:8443/api/v3/time",
+      "https://user:pass@api-gcp.binance.com/api/v3/time",
+      // Binance's firewall turns a Cloudflare Worker away here, so a request to it is a mistake.
+      "https://api.binance.com/api/v3/time",
       "https://localhost/",
     ]) {
       expect(() => readText(new URL(bad), {}, undefined, undefined, transport)).toThrow(ConnectionError);
@@ -93,7 +95,7 @@ describe("readText guards", () => {
     ];
     for (const [status, text] of cases) {
       const { transport } = fakeTransport(status, ["secret-body"]);
-      const failure = readText(new URL("https://api.binance.com/api/v3/account?signature=abc"), {}, undefined, undefined, transport);
+      const failure = readText(new URL("https://api-gcp.binance.com/api/v3/account?signature=abc"), {}, undefined, undefined, transport);
       await expect(failure).rejects.toThrow(text);
       await failure.catch((error: Error) => {
         expect(error).toBeInstanceOf(ConnectionError);
