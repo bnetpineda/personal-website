@@ -9,7 +9,7 @@ const KEEP_DAYS = 60;
 
 /**
  * Saves what the daily cron did, so a failed step reaches the person as an alert instead of only the
- * Vercel logs. Never throws: losing the record must not turn a finished job into a failed request.
+ * Worker logs. Never throws: losing the record must not turn a finished job into a failed request.
  */
 export async function recordDailyRun(startedAt: Date, outcomes: Record<string, StepOutcome>) {
   try {

@@ -12,29 +12,51 @@ interface ThemeContextValue {
 
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 
+const listeners = new Set<() => void>();
+// A failed write still applies in this tab until storage is changed elsewhere or can be written again.
+let failedWriteTheme: Theme | null = null;
+
 function getStoredTheme(): Theme {
   if (typeof window === "undefined") return "system";
-  return (localStorage.getItem("theme") as Theme) || "system";
+  if (failedWriteTheme !== null) return failedWriteTheme;
+  try {
+    return (localStorage.getItem("theme") as Theme) || "system";
+  } catch {
+    return "system";
+  }
 }
 
 function subscribeToStorage(callback: () => void) {
-  window.addEventListener("storage", callback);
-  return () => window.removeEventListener("storage", callback);
+  listeners.add(callback);
+  const onStorage = () => {
+    // The browser only fires storage for changes made by other tabs.
+    failedWriteTheme = null;
+    callback();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    listeners.delete(callback);
+    window.removeEventListener("storage", onStorage);
+  };
 }
 
 function getServerSnapshot(): Theme {
   return "system";
 }
 
-export function ThemeProvider({ children }: { children: ReactNode }) {
-  const storedTheme = useSyncExternalStore(subscribeToStorage, getStoredTheme, getServerSnapshot);
-  const [theme, setThemeState] = useState<Theme>(storedTheme);
-  const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">("light");
+function setTheme(newTheme: Theme) {
+  try {
+    localStorage.setItem("theme", newTheme);
+    failedWriteTheme = null;
+  } catch {
+    failedWriteTheme = newTheme;
+  }
+  for (const listener of listeners) listener();
+}
 
-  // Keep theme in sync with stored value
-  useEffect(() => {
-    setThemeState(storedTheme);
-  }, [storedTheme]);
+export function ThemeProvider({ children }: { children: ReactNode }) {
+  const theme = useSyncExternalStore(subscribeToStorage, getStoredTheme, getServerSnapshot);
+  const [resolvedTheme, setResolvedTheme] = useState<"light" | "dark">("light");
 
   useEffect(() => {
     const root = document.documentElement;
@@ -63,11 +85,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       applyTheme(theme);
     }
   }, [theme]);
-
-  const setTheme = (newTheme: Theme) => {
-    setThemeState(newTheme);
-    localStorage.setItem("theme", newTheme);
-  };
 
   return (
     <ThemeContext.Provider value={{ theme, setTheme, resolvedTheme }}>

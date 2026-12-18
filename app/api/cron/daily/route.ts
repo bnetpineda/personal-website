@@ -2,10 +2,11 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { runDailyJob } from "@/lib/finance/daily-job";
 import { recordDailyRun } from "@/lib/finance/daily-runs";
 
-// Vercel Cron: post recurring entries and file imports, sync accounts, record net worth and each account's value, then categorize.
+// Daily job: post recurring entries and file imports, sync accounts, record net worth and each account's value, then categorize.
+// Cloudflare's Cron Trigger (cloudflare/worker.ts) calls this route through a service binding; Cloudflare does not enforce maxDuration, so it stays as the job's own budget.
 export const maxDuration = 300;
 
-/** Vercel sends `Authorization: Bearer $CRON_SECRET`. Digests keep the comparison length-safe. */
+/** The Worker's Cron Trigger sends `Authorization: Bearer $CRON_SECRET`. Digests keep the comparison length-safe. */
 function authorized(request: Request): boolean {
   const secret = process.env.CRON_SECRET;
   if (!secret) return false;

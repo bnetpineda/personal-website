@@ -1,36 +1,73 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# personal-website
 
-## Getting Started
+The personal site of Mark Bennett Pineda and its private finance dashboard. The public page is a short portfolio; under `/admin` there is a password-protected dashboard that keeps finances in a Neon Postgres database through Drizzle. The app is Next.js (App Router) and runs on Cloudflare Workers through [OpenNext](https://opennext.js.org/cloudflare).
 
-First, run the development server:
+## Run it on your computer
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+You need [Bun](https://bun.com).
+
+```sh
+bun install
+# copy .env.example to .env.local and fill in the values; never commit them
+bun run dev                  # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+`bun run admin:setup` writes the admin password hash and secrets into `.env.local`. The other checks:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```sh
+bun test
+bun run typecheck
+bun run lint
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Settings
 
-## Learn More
+Locally, settings live in `.env.local`. On the live site they are secrets on the Cloudflare Worker. The names are in `.env.example`: `DATABASE_URL`, `ADMIN_PASSWORD_HASH`, `ADMIN_SESSION_SECRET`, `CREDENTIALS_SECRET` (optional), `CRON_SECRET`, `USAGE_SYNC_SECRET`, `COINGECKO_API_KEY`, `AI_GATEWAY_API_KEY`, `AI_CATEGORIZE_MODEL`, `AI_SUMMARY_MODEL`.
 
-To learn more about Next.js, take a look at the following resources:
+Keep the production values in `.env.live` on your computer. Git ignores that file. `bun run deploy` uploads every value in it as a Worker secret, so changing a live setting is an edit to `.env.live` and one more deploy. The deploy also builds with that file's `DATABASE_URL`, so the home page is prerendered with the real AI-usage numbers, and it removes every secret from the build output before uploading.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Cloudflare Workers
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+The site is one Worker named `personal-website`, built by OpenNext. Static files are served by Cloudflare's asset handling; everything else runs in the Worker. The Cloudflare resources already exist:
 
-## Deploy on Vercel
+- R2 bucket `personal-website-opennext-cache` for the page cache.
+- D1 database `personal-website-opennext-tags` for revalidation tags.
+- A Durable Object queue for time-based revalidation.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Placement is set to `aws:ap-southeast-1`, next to Neon in Singapore.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Video files (`.webm`, `.mp4`) are the one kind of static file the Worker answers itself. Cloudflare sends a whole file even when a browser asks for part of it, and Safari does not play a video sent that way, so `cloudflare/handlers.ts` sends the part that was asked for.
+
+The Workers paid plan ($5 a month) is required: the free plan allows 10 ms of CPU per request, which is not enough for server rendering and password hashing.
+
+```sh
+bun run cf:build    # OpenNext build only (a live build, with secrets stripped from the output)
+bun run preview     # build against .env.local, then the Worker at http://127.0.0.1:8791 with that database
+bun run deploy      # live build, then create the D1 tag table, upload the page cache, upload secrets, deploy
+bunx wrangler tail  # live logs
+```
+
+`bun run deploy` does the build, removes every secret from the output, creates the D1 tag table, uploads the prerendered pages to the R2 cache, uploads the values in `.env.live` as Worker secrets, then deploys the Worker. Running it with `--dry-run` only builds and checks the bundle, without touching D1, R2 or secrets. In CI there is no `.env.live`, so the Worker's existing secrets are left as they are.
+
+### Cron
+
+A Cloudflare Cron Trigger (`triggers.crons` in `wrangler.jsonc`) runs at `0 22 * * *` UTC (06:00 in Manila). Its handler in `cloudflare/worker.ts` calls the Worker's own `GET /api/cron/daily` with `Authorization: Bearer $CRON_SECRET` through a service binding, so the job runs in the placed location.
+
+Each run saves what every step did in the `daily_job_runs` table, and a failed step shows up as an alert in the dashboard. To pause the job, leave the `crons` list empty and deploy. `bun run preview --test-scheduled` runs the Worker against the development database, where opening `http://127.0.0.1:8791/__scheduled?cron=0+22+*+*+*` starts the job once.
+
+Cloudflare does not enforce `export const maxDuration`. A request may keep running while the browser stays connected; CPU time is what is limited (5 minutes per request, set by `limits.cpu_ms` in `wrangler.jsonc`), and work started with `after()` gets about 30 seconds after the response. The 120 s and 300 s numbers in this repo stay as the app's own time budgets.
+
+### Deploy and domain
+
+A push to `master` deploys through GitHub Actions (`.github/workflows/deploy.yml`) once the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` exist. A third secret, `DATABASE_URL`, is optional: without it the home page is built without the AI-usage numbers and picks them up at its first refresh, a few minutes after the deploy. Production migrations are still run by hand before pushing a schema change:
+
+```sh
+bun run db:migrate:prod
+```
+
+`https://www.bnetpineda.dev` is canonical; the apex redirects to it in the Worker. Both are custom domains of the Worker (`routes` in `wrangler.jsonc`), so Cloudflare makes their DNS records and certificates itself. The Worker's `workers.dev` address is turned off.
+
+The domain is registered at Namecheap and uses Cloudflare's nameservers, so its other DNS records, such as mail, are edited in the Cloudflare dashboard, not at Namecheap. Two settings there matter to the site:
+
+- SSL/TLS → Edge Certificates → Always Use HTTPS is on. Static files are served without running the Worker, so the Worker can't redirect those.
+- Email Address Obfuscation is off. It adds a script to pages that show an email address.

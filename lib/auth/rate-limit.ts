@@ -5,7 +5,7 @@ import { cookies, headers } from "next/headers";
 import { getDb } from "@/lib/db";
 import { loginAttempts } from "@/lib/db/schema";
 import { env } from "@/lib/env";
-import { ipBucket, lockedOut } from "./lockout";
+import { clientIp, ipBucket, lockedOut } from "./lockout";
 import { DEVICE_COOKIE, DEVICE_COOKIE_OPTIONS, signDeviceToken, verifyDeviceToken } from "./token";
 
 const MINUTE = 60_000;
@@ -16,12 +16,11 @@ const FAILURE_RETENTION_MS = 7 * DAY;
 const SUCCESS_RETENTION_MS = 30 * DAY;
 
 /**
- * Vercel overwrites x-forwarded-for with the real client IP, so the first entry is trustworthy there.
- * IPv6 clients are counted by their /64 network (see ipBucket).
+ * Hashes the client IP for the per-client login limit, after ipBucket cuts IPv6 to its /64 network.
+ * clientIp prefers Cloudflare's CF-Connecting-IP, which a client can't forge, over X-Forwarded-For.
  */
 export async function clientIpHash(): Promise<string> {
-  const h = await headers();
-  const ip = h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip") || "unknown";
+  const ip = clientIp(await headers());
   return createHash("sha256")
     .update(`${ipBucket(ip)}|${process.env.ADMIN_SESSION_SECRET?.trim() ?? ""}`)
     .digest("hex");

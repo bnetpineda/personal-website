@@ -89,7 +89,7 @@ async function main() {
 
   fs.writeFileSync(ENV_FILE, env);
   console.log(`Updated .env.local: ${written.join(', ')}`);
-  console.log('Copy the same values into your Vercel project (Production) env vars before deploying.');
+  console.log('Put the same values in .env.live before deploying; bun run deploy uploads them as Worker secrets.');
 }
 
 main().catch((err) => {

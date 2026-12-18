@@ -15,6 +15,22 @@ export function lockedOut({ perIpFailures, globalFailures, knownDevice }: { perI
   return !knownDevice && globalFailures >= GLOBAL_MAX;
 }
 
+/**
+ * The client address used for the per-client login limit.
+ *
+ * On Cloudflare, `CF-Connecting-IP` is set by Cloudflare and a client can't forge it. `X-Forwarded-For` is
+ * not safe there: Cloudflare appends to whatever the client sent, so the first entry is client-chosen.
+ * The X-Forwarded-For / X-Real-IP chain is only reached off Cloudflare, such as `next dev`.
+ */
+export function clientIp(headers: Pick<Headers, "get">): string {
+  return (
+    headers.get("cf-connecting-ip")?.trim() ||
+    headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    headers.get("x-real-ip")?.trim() ||
+    "unknown"
+  );
+}
+
 const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 const HEXTET = /^[0-9a-f]{1,4}$/;
 

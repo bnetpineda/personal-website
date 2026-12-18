@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
 import { Info, RefreshCw } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { cn } from "cn";
@@ -52,6 +52,37 @@ const POLL_INTERVAL_MS = 60_000;
 const TICK_INTERVAL_MS = 30_000;
 const TOP_BREAKDOWN_ROWS = 5;
 
+let currentTimeMs: number | null = null;
+const clockListeners = new Set<() => void>();
+let clockTimer: ReturnType<typeof setInterval> | undefined;
+
+function subscribeToClock(callback: () => void) {
+  currentTimeMs = Date.now();
+  clockListeners.add(callback);
+  if (clockTimer === undefined) {
+    clockTimer = setInterval(() => {
+      currentTimeMs = Date.now();
+      for (const listener of clockListeners) listener();
+    }, TICK_INTERVAL_MS);
+  }
+  return () => {
+    clockListeners.delete(callback);
+    if (clockListeners.size === 0) {
+      clearInterval(clockTimer);
+      clockTimer = undefined;
+      currentTimeMs = null;
+    }
+  };
+}
+
+function getCurrentTimeMs() {
+  return currentTimeMs;
+}
+
+function getServerTimeMs() {
+  return null;
+}
+
 const RANGE_OPTIONS: readonly { key: UsageRangeKey; label: string }[] = [
   { key: "7d", label: "7D" },
   { key: "30d", label: "30D" },
@@ -87,7 +118,7 @@ export function AiUsageDashboard({ initial }: { initial: AiUsagePayload | null }
   const [range, setRange] = useState<UsageRangeKey>("30d");
   const [breakdown, setBreakdown] = useState<"model" | "day">("model");
   const [refreshing, setRefreshing] = useState(false);
-  const [nowMs, setNowMs] = useState<number | null>(null);
+  const nowMs = useSyncExternalStore(subscribeToClock, getCurrentTimeMs, getServerTimeMs);
   const gradientPrefix = useId().replace(/:/g, "");
 
   const fetchLatest = useCallback(async (showSpinner: boolean) => {
@@ -107,15 +138,12 @@ export function AiUsageDashboard({ initial }: { initial: AiUsagePayload | null }
   }, []);
 
   useEffect(() => {
-    setNowMs(Date.now());
-    const tick = setInterval(() => setNowMs(Date.now()), TICK_INTERVAL_MS);
     const poll = setInterval(() => {
       if (document.visibilityState === "visible") {
         void fetchLatest(false);
       }
     }, POLL_INTERVAL_MS);
     return () => {
-      clearInterval(tick);
       clearInterval(poll);
     };
   }, [fetchLatest]);

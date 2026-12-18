@@ -1,0 +1,63 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "personal-website",
+  "main": "cloudflare/worker.ts",
+  "compatibility_date": "2026-12-17",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  // The site's addresses. cloudflare/worker.ts sends the bare domain on to www.
+  "routes": [
+    { "pattern": "bnetpineda.dev", "custom_domain": true },
+    { "pattern": "www.bnetpineda.dev", "custom_domain": true }
+  ],
+  // No workers.dev address, and no separate address for each uploaded version: the admin should be reachable at as few
+  // addresses as possible.
+  "workers_dev": false,
+  "preview_urls": false,
+  // A deploy keeps plain variables that were set in the Cloudflare dashboard. (Secrets are never removed by a deploy.)
+  "keep_vars": true,
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS",
+    // A file is served only at its exact path, the way Next serves `public/`. OpenNext requires this
+    // whenever the Worker runs first for some paths.
+    "html_handling": "none",
+    "not_found_handling": "none",
+    // Static files are sent without running the Worker, except video. Cloudflare sends a whole file even when a
+    // browser asks for part of it, and Safari does not play a video sent that way, so cloudflare/handlers.ts
+    // answers these paths with the part that was asked for.
+    "run_worker_first": ["/*.webm", "/*.mp4"]
+  },
+  "services": [
+    {
+      // OpenNext revalidates routes by calling this Worker through a service binding, so it
+      // lands on the placed isolate near the database instead of going back out to the edge.
+      // The service name must match this Worker's name.
+      "binding": "WORKER_SELF_REFERENCE",
+      "service": "personal-website"
+    }
+  ],
+  "r2_buckets": [
+    { "binding": "NEXT_INC_CACHE_R2_BUCKET", "bucket_name": "personal-website-opennext-cache" }
+  ],
+  "d1_databases": [
+    {
+      "binding": "NEXT_TAG_CACHE_D1",
+      "database_name": "personal-website-opennext-tags",
+      "database_id": "383e1f42-43f0-4ee1-a9be-886c2a298dcf"
+    }
+  ],
+  "durable_objects": { "bindings": [{ "name": "NEXT_CACHE_DO_QUEUE", "class_name": "DOQueueHandler" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DOQueueHandler"] }],
+  // /_next/image resizes through Cloudflare Images instead of sharp, which does not run on Workers.
+  "images": { "binding": "IMAGES" },
+  // Run next to Neon (Singapore), so every database read is one short hop.
+  "placement": { "mode": "targeted", "region": "aws:ap-southeast-1" },
+  // A request gets 30 seconds of CPU unless told otherwise. Waiting on the database or a provider is not counted,
+  // so a page uses a few milliseconds; reading a large statement PDF or restoring a backup can need far more.
+  // Five minutes is the most the paid plan allows, and only the CPU actually used is billed.
+  "limits": { "cpu_ms": 300000 },
+  // The daily finance job runs at 22:00 UTC (06:00 in Manila): cloudflare/worker.ts sends that run to /api/cron/daily.
+  // It writes to the live database. To pause it, leave this list empty and deploy.
+  "triggers": { "crons": ["0 22 * * *"] },
+  "observability": { "enabled": true }
+}

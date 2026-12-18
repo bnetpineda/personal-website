@@ -1,7 +1,8 @@
 /*
- * Time budgets for long server work. A Server Action gets the maxDuration of the page it is called from,
- * so every admin page exports the same limit (app/admin/max-duration.test.ts checks it) and actions plan
- * against it. Work that can wait (AI categorization) only starts when enough time is left to finish.
+ * Time budgets for long server work. Cloudflare does not enforce Next's `export const maxDuration`; a request
+ * can keep running while the browser stays connected, and CPU time is what is limited. The number stays as the
+ * app's own budget: every admin page exports the same limit (app/admin/max-duration.test.ts checks it) and
+ * actions plan against it. Work that can wait (AI categorization) only starts when enough time is left to finish.
  */
 
 /** Every dashboard page's `export const maxDuration`. Segment config must be a literal, so pages repeat the number. */

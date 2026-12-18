@@ -450,12 +450,17 @@ in the private JSON backup; credentials remain excluded.
 
 ## Scheduling and recovery
 
-The existing Vercel job runs `/api/cron/daily` at `0 22 * * *` UTC (6 AM Manila). Set
-`CRON_SECRET` on the production deployment. Local `next dev` / `next start` and preview
-deployments do not run the Vercel schedule; **Sync now** works on demand.
+A Cloudflare Cron Trigger (`triggers.crons` in `wrangler.jsonc`) runs at `0 22 * * *` UTC (6 AM Manila).
+Its handler in `cloudflare/worker.ts` calls the Worker's own `GET /api/cron/daily` with
+`Authorization: Bearer $CRON_SECRET` through a service binding, so the job runs in the placed location
+next to the database. Set `CRON_SECRET` as a Worker secret. Local `next dev` / `next start` and
+`bun run preview` do not run the schedule; **Sync now** works on demand.
 
 The job syncs enabled accounts and advances investment history before FX/prices and net-worth snapshots.
-The route allows up to 300 seconds; configure hosting with a compatible duration limit. Each provider has an
+The route's `maxDuration` stays as the job's own 300-second budget: Cloudflare does not enforce it. A
+request may keep running while the browser stays connected, but CPU time is what is limited (5 minutes
+per request, set by `limits.cpu_ms` in `wrangler.jsonc`), and work started with `after()` gets about 30
+seconds after the response. Each provider has an
 atomic database lease and a one-minute cooldown. A failed request preserves its last successful
 snapshot and records a safe error. Stale dates and missing valuations are visible on the page.
 Pausing automatic sync retains saved balances and the inclusion setting. Disconnecting removes

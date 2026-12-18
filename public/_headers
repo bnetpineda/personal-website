@@ -1,0 +1,10 @@
+# https://developers.cloudflare.com/workers/static-assets/headers
+# Cloudflare serves static assets without running the Worker, so the headers() in next.config.ts never see them.
+# These two must stay in sync with SITE_SECURITY_HEADERS in lib/auth/csp.ts (checked by lib/auth/static-headers.test.ts).
+/*
+  X-Content-Type-Options: nosniff
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=(), browsing-topics=()
+
+# Fingerprinted bundles never change, so cache them for a year.
+/_next/static/*
+  Cache-Control: public,max-age=31536000,immutable

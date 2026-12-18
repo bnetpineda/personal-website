@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { ADMIN_MAX_DURATION_SECONDS } from "@/lib/finance/deadline";
 
 /*
- * A Server Action runs under the maxDuration of the page that calls it, and ⌘K can sync from any admin
- * page. Actions budget their work against ADMIN_MAX_DURATION_SECONDS, so every page must export it.
+ * Cloudflare does not enforce maxDuration; it stays as the app's own time budget. A Server Action takes
+ * the maxDuration of the page that calls it, and ⌘K can sync from any admin page. Actions budget their
+ * work against ADMIN_MAX_DURATION_SECONDS, so every page must export it.
  */
 const DASHBOARD = join(import.meta.dir, "(dashboard)");
 

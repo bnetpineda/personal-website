@@ -44,7 +44,7 @@ export function buildNotifications(input: {
   if (untried.length) {
     const title = "Daily sync doesn't seem to be running";
     alerts.push({ key: `daily-sync:${untried.map((c) => (c.lastAttemptAt ?? c.lastSyncedAt)!.toISOString()).sort().at(-1)}`, type: "sync", title, label: title,
-      detail: `Nothing has tried to update ${untried.map((c) => PROVIDER_META[c.provider].name).join(" or ")} in over 2 days, so these will keep going out of date. Sync by hand for now; the daily job needs checking in Vercel.`,
+      detail: `Nothing has tried to update ${untried.map((c) => PROVIDER_META[c.provider].name).join(" or ")} in over 2 days, so these will keep going out of date. Sync by hand for now; the daily job needs checking in Cloudflare.`,
       href: "/admin/connections", severity: "warning" });
   }
   const problems = dailyRunProblems(input.dailyRuns ?? []);
@@ -54,7 +54,7 @@ export function buildNotifications(input: {
     const title = `This morning's daily job had ${count === 1 ? "a problem" : `${count} problems`}`;
     const parts = [problems.failed.length ? `Failed: ${steps(problems.failed)}.` : "", problems.skipped.length ? `Ran out of time two days running: ${steps(problems.skipped)}.` : ""];
     alerts.push({ key: `daily-job:${input.dailyRuns![0].id}`, type: "sync", title, label: title,
-      detail: `${parts.filter(Boolean).join(" ")} Everything else ran. It tries again tomorrow at 6 AM; if this keeps happening, check the cron logs in Vercel.`,
+      detail: `${parts.filter(Boolean).join(" ")} Everything else ran. It tries again tomorrow at 6 AM; if this keeps happening, check the cron logs in Cloudflare.`,
       href: "/admin/connections", severity: problems.failed.includes("recurring") || problems.failed.includes("snapshot") ? "destructive" : "warning" });
   }
   for (const c of input.connections) {
