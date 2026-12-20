@@ -1,16 +1,16 @@
 "use server";
 
 import { createHash } from "node:crypto";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { requireAdmin } from "@/lib/auth/session";
-import { getDb } from "@/lib/db";
+import { d1Batch, getDb } from "@/lib/db";
 import { accountConnections, importedEntries, investmentReports, investmentSyncs } from "@/lib/db/schema";
 import { ConnectionError } from "@/lib/finance/connections/types";
 import { advanceHistory, historySetupSchema, startBinanceHistory, startHeldSpotHistory } from "@/lib/finance/imports/history-service";
 import { parseIbkrHistory } from "@/lib/finance/imports/provider-parsers";
 import { categorizeQuietly, describeAiRun } from "@/lib/finance/imports/ai-service";
 import { actionDeadline } from "@/lib/finance/deadline";
-import { applyCategoryRules, ingestQuery } from "@/lib/finance/imports/service";
+import { applyCategoryRules, prepareIngest } from "@/lib/finance/imports/service";
 import { ImportError, sameSource, sourceKey, type HistoryCoverage, type ImportEntry } from "@/lib/finance/imports/types";
 import { saveNav } from "@/lib/finance/portfolio";
 import { idSchema, type FormState } from "@/lib/finance/schemas";
@@ -29,12 +29,38 @@ async function report(data: FormData) {
   return { ...parsed, hash: createHash("sha256").update(text).digest("hex") };
 }
 export interface HistoryPreview extends FormState { entries?: ImportEntry[]; total?: number; duplicates?: number; conflicts?: number; coverage?: HistoryCoverage; accounts?: string[]; navDays?: number }
+/**
+ * Already-imported IBKR rows for these accounts/entries. Id lists go through json_each (one bind,
+ * however long the file), chunked so each bind stays far under D1's 2 MB string limit.
+ */
+async function existingIbkrEntries(accounts: string[], entries: ImportEntry[]) {
+  const accountList = JSON.stringify(accounts);
+  const rows: (typeof importedEntries.$inferSelect)[] = [];
+  let chunk: string[] = [];
+  let chunkBytes = 2;
+  const flush = async () => {
+    if (!chunk.length) return;
+    rows.push(...await getDb().select().from(importedEntries).where(and(eq(importedEntries.provider, "ibkr"),
+      sql`${importedEntries.accountKey} in (select value from json_each(${accountList}))`,
+      sql`${importedEntries.externalId} in (select value from json_each(${JSON.stringify(chunk)}))`)));
+    chunk = [];
+    chunkBytes = 2;
+  };
+  for (const entry of entries) {
+    const size = JSON.stringify(entry.externalId).length + 1;
+    if (chunk.length && chunkBytes + size > 256_000) await flush();
+    chunk.push(entry.externalId);
+    chunkBytes += size;
+  }
+  await flush();
+  return rows;
+}
+
 export async function previewInvestmentReport(data: FormData): Promise<HistoryPreview> {
   await requireAdmin();
   try {
     const parsed = await report(data);
-    const existing = parsed.entries.length ? await getDb().select().from(importedEntries).where(and(eq(importedEntries.provider, "ibkr"),
-      inArray(importedEntries.accountKey, parsed.accounts!), inArray(importedEntries.externalId, parsed.entries.map((e) => e.externalId)))) : [];
+    const existing = parsed.entries.length ? await existingIbkrEntries(parsed.accounts!, parsed.entries) : [];
     const byKey = new Map(existing.map((e) => [sourceKey(e), e]));
     const duplicates = parsed.entries.filter((e) => byKey.has(sourceKey(e))).length;
     const conflicts = parsed.entries.filter((e) => { const old = byKey.get(sourceKey(e)); return old && !sameSource(e, old); }).length;
@@ -47,16 +73,18 @@ export async function importInvestmentReport(data: FormData): Promise<FormState>
   await requireAdmin();
   try {
     const parsed = await report(data), db = getDb();
-    const [saved] = await db.batch([db.execute(ingestQuery(parsed.entries)),
+    const { queries, count } = prepareIngest(parsed.entries);
+    const saved = await d1Batch([...queries,
       db.insert(investmentReports).values({ provider: "ibkr", fileHash: parsed.hash, accounts: parsed.accounts!,
         fromDate: parsed.coverage.from, toDate: parsed.coverage.to, entries: parsed.entries.length }).onConflictDoNothing(),
     ]);
+    const inserted = saved.slice(0, -1).reduce((sum, rows) => sum + rows.length, 0);
     // Best effort, like on sync: the entries above are already saved.
     const navDays = await saveNav("ibkr", parsed.nav ?? []).catch((err) => { logError("IBKR NAV save failed", err); return 0; });
     await applyCategoryRules();
     const ai = await categorizeQuietly({ deadline });
     refreshAdmin();
-    return { ok: true, message: `Imported ${Number(saved.rows[0]?.inserted ?? 0)} new entries; skipped ${Number(saved.rows[0]?.duplicates ?? 0)} duplicates.${navDays ? ` Added ${navDays} days of IBKR values to Portfolio.` : ""}${describeAiRun(ai)}` };
+    return { ok: true, message: `Imported ${inserted} new entries; skipped ${count - inserted} duplicates.${navDays ? ` Added ${navDays} days of IBKR values to Portfolio.` : ""}${describeAiRun(ai)}` };
   } catch (error) { return failure(error); }
 }
 export async function configureInvestmentHistory(_previous: FormState, data: FormData): Promise<FormState> {

@@ -15,8 +15,8 @@
     "ux:mobile": "bun scripts/mobile-ux.ts",
     "ux:mobile:probe": "bun --env-file=.env.local scripts/mobile-ux-probe.ts",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate",
-    "db:migrate:prod": "bun scripts/migrate-prod.ts",
+    "db:migrate": "wrangler d1 migrations apply FINANCE_DB --local",
+    "db:migrate:prod": "wrangler d1 migrations apply FINANCE_DB --remote",
     "usage:sync": "bun scripts/sync-ai-usage.ts",
     "admin:setup": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/admin-setup.mjs",
     "cf:build": "bun scripts/cloudflare.ts build",
@@ -24,7 +24,6 @@
     "deploy": "bun scripts/cloudflare.ts deploy"
   },
   "dependencies": {
-    "@neondatabase/serverless": "1.1.0",
     "ai": "^7.0.112",
     "class-variance-authority": "^0.7.1",
     "cmdk": "^1.1.1",
@@ -49,6 +48,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "5.20261216.1",
     "@next/env": "16.5.3",
     "@opennextjs/cloudflare": "1.21.1",
     "@shadcn/lint": "^0.1.1",

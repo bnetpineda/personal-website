@@ -57,5 +57,7 @@ next-env.d.ts
 *.md
 !DESIGN.md
 !docs/account-connections.md
+!docs/finance-transfer.md
+__pycache__/
 !scripts/admin-usability-cold-test.md
 !scripts/mobile-ux-judge.md

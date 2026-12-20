@@ -42,6 +42,13 @@
   ],
   "d1_databases": [
     {
+      "binding": "FINANCE_DB",
+      "database_name": "personal-website-finance",
+      // Local rehearsal only. Replace with the verified target ID at cutover.
+      "database_id": "00000000-0000-0000-0000-000000000001",
+      "migrations_dir": "d1"
+    },
+    {
       "binding": "NEXT_TAG_CACHE_D1",
       "database_name": "personal-website-opennext-tags",
       "database_id": "383e1f42-43f0-4ee1-a9be-886c2a298dcf"
@@ -51,8 +58,7 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DOQueueHandler"] }],
   // /_next/image resizes through Cloudflare Images instead of sharp, which does not run on Workers.
   "images": { "binding": "IMAGES" },
-  // Run next to Neon (Singapore), so every database read is one short hop.
-  "placement": { "mode": "targeted", "region": "aws:ap-southeast-1" },
+  "placement": { "mode": "smart" },
   // A request gets 30 seconds of CPU unless told otherwise. Waiting on the database or a provider is not counted,
   // so a page uses a few milliseconds; reading a large statement PDF or restoring a backup can need far more.
   // Five minutes is the most the paid plan allows, and only the CPU actually used is billed.

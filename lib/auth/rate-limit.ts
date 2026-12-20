@@ -36,7 +36,7 @@ export async function rememberDevice(): Promise<void> {
   (await cookies()).set({ name: DEVICE_COOKIE, value: await signDeviceToken(env.sessionSecret()), ...DEVICE_COOKIE_OPTIONS });
 }
 
-export type LoginClaim = { allowed: true; attemptId: number } | { allowed: false };
+export type LoginClaim = { allowed: true; attemptId: string } | { allowed: false };
 
 /**
  * Records this attempt as a failure FIRST, then counts, so simultaneous requests can't all see an empty window.
@@ -47,11 +47,14 @@ export type LoginClaim = { allowed: true; attemptId: number } | { allowed: false
  */
 export async function claimLoginAttempt(ipHash: string, knownDevice: boolean): Promise<LoginClaim> {
   const db = getDb();
-  const [row] = await db.insert(loginAttempts).values({ ipHash, success: false }).returning({ id: loginAttempts.id });
+  // Legacy bigserial values can exceed the safe JS integer range.
+  const [row] = await db.insert(loginAttempts).values({ ipHash, success: false })
+    .returning({ id: sql<string>`cast(${loginAttempts.id} as text)` });
   const now = Date.now();
   const [counts] = await db
     .select({
-      perIp: sql<number>`count(*) filter (where ${loginAttempts.ipHash} = ${ipHash} and ${loginAttempts.createdAt} >= ${new Date(now - PER_IP_WINDOW_MS).toISOString()}::timestamptz)`.mapWith(Number),
+      // created_at is epoch-ms: compare against the window start as a number, not a date string.
+      perIp: sql<number>`coalesce(sum(case when ${loginAttempts.ipHash} = ${ipHash} and ${loginAttempts.createdAt} >= ${now - PER_IP_WINDOW_MS} then 1 else 0 end), 0)`.mapWith(Number),
       global: count(),
     })
     .from(loginAttempts)
@@ -59,17 +62,18 @@ export async function claimLoginAttempt(ipHash: string, knownDevice: boolean): P
   // Both counts include this attempt's own row.
   const locked = lockedOut({ perIpFailures: counts.perIp - 1, globalFailures: counts.global - 1, knownDevice });
   if (!locked) return { allowed: true, attemptId: row.id };
-  await db.delete(loginAttempts).where(eq(loginAttempts.id, row.id));
+  await db.delete(loginAttempts).where(eq(loginAttempts.id, sql`cast(${row.id} as integer)`));
   return { allowed: false };
 }
 
 /** A wrong password leaves the claimed row as a failure. A right one turns it into a success and clears this client's failures. */
-export async function settleLoginAttempt(ipHash: string, attemptId: number, success: boolean): Promise<void> {
+export async function settleLoginAttempt(ipHash: string, attemptId: string, success: boolean): Promise<void> {
   if (!success) return;
   const db = getDb();
+  const id = sql`cast(${attemptId} as integer)`;
   await db.batch([
-    db.update(loginAttempts).set({ success: true }).where(eq(loginAttempts.id, attemptId)),
-    db.delete(loginAttempts).where(and(eq(loginAttempts.ipHash, ipHash), eq(loginAttempts.success, false), ne(loginAttempts.id, attemptId))),
+    db.update(loginAttempts).set({ success: true }).where(eq(loginAttempts.id, id)),
+    db.delete(loginAttempts).where(and(eq(loginAttempts.ipHash, ipHash), eq(loginAttempts.success, false), ne(loginAttempts.id, id))),
   ]);
 }
 

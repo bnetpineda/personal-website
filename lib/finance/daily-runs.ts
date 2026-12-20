@@ -1,5 +1,5 @@
 import "server-only";
-import { desc, lt, sql } from "drizzle-orm";
+import { desc, lt } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { dailyJobRuns } from "@/lib/db/schema";
 import { stepRecords, type DailyRun, type StepOutcome } from "./daily-steps";
@@ -15,7 +15,7 @@ export async function recordDailyRun(startedAt: Date, outcomes: Record<string, S
   try {
     const db = getDb();
     await db.insert(dailyJobRuns).values({ startedAt, steps: stepRecords(outcomes) });
-    await db.delete(dailyJobRuns).where(lt(dailyJobRuns.startedAt, sql`now() - make_interval(days => ${KEEP_DAYS})`));
+    await db.delete(dailyJobRuns).where(lt(dailyJobRuns.startedAt, new Date(Date.now() - KEEP_DAYS * 24 * 60 * 60 * 1000)));
   } catch (error) {
     console.error(`[cron] run record not saved: ${error instanceof Error ? error.name : "UnknownError"}`);
   }

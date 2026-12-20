@@ -1,11 +1,16 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { getDb } from "@/lib/db";
-import { accountConnections } from "@/lib/db/schema";
-import { env } from "@/lib/env";
-import { sealCredentials } from "./crypto";
+import { ensureTestD1, financeDbTestsEnabled } from "@/tests/test-d1";
 import type { ProviderIO } from "./providers";
-import { syncAccount } from "./service";
+
+mock.module("server-only", () => ({}));
+// The context must be installed before lib/db is imported: getDb() reads it synchronously.
+if (financeDbTestsEnabled) await ensureTestD1();
+const { getDb } = await import("@/lib/db");
+const { accountConnections } = await import("@/lib/db/schema");
+const { env } = await import("@/lib/env");
+const { sealCredentials } = await import("./crypto");
+const { syncAccount } = await import("./service");
 
 const unused = async (): Promise<never> => { throw new Error("Unexpected request"); };
 const emptyWallet = (body: Record<string, unknown>): unknown => {
@@ -27,13 +32,14 @@ const io = (fail?: string): ProviderIO => ({ text: unused, quotes: unused, pause
   return emptyWallet(query);
 } });
 
-test.skipIf(process.env.FINANCE_DB_TESTS !== "1")("sync leases: one run at a time, a cooldown, older reports refused, history failures keep balances, and the lease is always released", async () => {
+test.skipIf(!financeDbTestsEnabled)("sync leases: one run at a time, a cooldown, older reports refused, history failures keep balances, and the lease is always released", async () => {
   const db = getDb(), c = accountConnections;
   const address = "0x" + "ab".repeat(20);
-  // Only a database with no Hyperliquid connection is used, so a real one is never touched.
+  // The throwaway test D1 starts empty, so this Hyperliquid row is always this test's own;
+  // the dummy session secret comes from tests/test-d1.ts, never a real one.
   const created = await db.insert(c).values({ provider: "hyperliquid", encryptedCredentials: sealCredentials({ provider: "hyperliquid", address }, env.sessionSecret()) })
-    .onConflictDoNothing().returning({ provider: c.provider });
-  if (!created.length) { console.info("Skipped: a Hyperliquid connection already exists in this database."); return; }
+    .returning({ provider: c.provider });
+  expect(created).toHaveLength(1);
   const rewind = () => db.update(c).set({ lastAttemptAt: new Date(Date.now() - 120_000) }).where(eq(c.provider, "hyperliquid"));
   const row = async () => (await db.select().from(c).where(eq(c.provider, "hyperliquid")))[0];
   try {

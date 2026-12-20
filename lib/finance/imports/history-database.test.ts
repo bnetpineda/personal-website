@@ -1,6 +1,8 @@
 import { expect, mock, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
+import { ensureTestD1, financeDbTestsEnabled } from "@/tests/test-d1";
 mock.module("server-only", () => ({}));
+if (financeDbTestsEnabled) await ensureTestD1();
 const { getDb } = await import("@/lib/db");
 const { advanceHistory, startBinanceHistory } = await import("./history-service");
 const { env } = await import("@/lib/env");
@@ -8,15 +10,17 @@ import { accountConnections, importedEntries, investmentSyncs } from "@/lib/db/s
 import { sealCredentials } from "../connections/crypto";
 import type { ProviderIO } from "../connections/providers";
 
-test.skipIf(process.env.FINANCE_DB_TESTS !== "1")("Binance history saves cursors atomically and resumes after failures, concurrent attempts and account changes", async () => {
+test.skipIf(!financeDbTestsEnabled)("Binance history saves cursors atomically and resumes after failures, concurrent attempts and account changes", async () => {
   const db = getDb(), uid = String(1_000_000_000 + Math.floor(Math.random() * 1_000_000_000)), accountKey = `uid:${uid}`;
   const credentials = { provider: "binance" as const, apiKey: "qa-key-".repeat(8), apiSecret: "qa-secret-".repeat(8) };
+  // Sealed with the dummy test secret (tests/test-d1.ts). The envelope is used only for the DB
+  // version guard; injected credentials and transports ensure nothing real is decrypted or sent.
   const encryptedCredentials = sealCredentials(credentials, env.sessionSecret());
-  const created = await db.insert(accountConnections).values({ provider: "binance", encryptedCredentials }).onConflictDoNothing().returning({ provider: accountConnections.provider });
-  // Keep any real connection intact. The opaque envelope is used only for the DB version guard;
-  // injected credentials and transports ensure no real credential is decrypted or sent anywhere.
+  // The throwaway test D1 starts empty, so this Binance row is always this test's own.
+  const created = await db.insert(accountConnections).values({ provider: "binance", encryptedCredentials }).returning({ provider: accountConnections.provider });
+  expect(created).toHaveLength(1);
   const [guardRow] = await db.select({ encryptedCredentials: accountConnections.encryptedCredentials, enabled: accountConnections.enabled }).from(accountConnections).where(eq(accountConnections.provider, "binance"));
-  if (!guardRow.enabled) { console.info("Skipped: the existing Binance connection is paused."); return; }
+  expect(guardRow?.enabled).toBe(true);
   const loadConnection = async () => ({ row: guardRow, credentials });
   const advance = (id: string) => advanceHistory(id, io, loadConnection);
   const fromIds: string[] = [];

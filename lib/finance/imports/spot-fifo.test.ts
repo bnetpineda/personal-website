@@ -1,12 +1,15 @@
 import { expect, mock, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
+import { ensureTestD1, financeDbTestsEnabled } from "@/tests/test-d1";
 import type { SpotTrade } from "./types";
 
 const trade = (id: number, overrides: Partial<SpotTrade> = {}): SpotTrade => ({ symbol: "BTCUSDT", baseAsset: "BTC", quoteAsset: "USDT", side: "BUY",
   quantity: 1, quoteQuantity: 100, price: 100, commission: 0, commissionAsset: "USDT", executedAt: `2001-01-0${id}T00:00:00.000Z`, ...overrides });
 
-test.skipIf(process.env.FINANCE_DB_TESTS !== "1")("spot FIFO cache rebuilds on status changes, prunes old snapshots and survives concurrent rebuilds", async () => {
+test.skipIf(!financeDbTestsEnabled)("spot FIFO cache rebuilds on status changes, prunes old snapshots and survives concurrent rebuilds", async () => {
   mock.module("server-only", () => ({}));
+  // Throwaway local D1 (tests/test-d1.ts); the context goes in before lib/db is imported.
+  await ensureTestD1();
   const { getDb } = await import("@/lib/db");
   const { readSpotFifo } = await import("./spot-fifo");
   const { importedEntries, spotFifo, spotFifoMeta } = await import("@/lib/db/schema");

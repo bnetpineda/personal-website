@@ -4,6 +4,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { MockLanguageModelV4 } from "ai/test";
 import type { Category, ImportedEntry } from "@/lib/db/schema";
 import { allowedDecisions, buildCategorizePrompt, buildEvaluationQuestion, evaluationDecision, learnedPayees, ledgerDecision, relevantExamples, rememberedDecision, routineDecision, settleEvaluation, unconvertibleDecision, validateDecisions, type AiOutput } from "./ai-review";
+import { ensureTestD1, financeDbTestsEnabled } from "@/tests/test-d1";
 
 const entry = (overrides: Partial<ImportedEntry> = {}): ImportedEntry => ({ id: crypto.randomUUID(), provider: "wise", accountKey: "personal", externalId: "CARD-1:USD:out",
   occurredOn: "2026-09-20", amount: -15, currency: "USD", kind: "payment", description: "Spotify premium", realizedPnl: null,
@@ -174,9 +175,11 @@ describe("AI decision guardrails", () => {
   });
 });
 
-// Opt-in against the development DB, like database.test.ts. A mock model answers only for this test's rows.
-test.skipIf(process.env.FINANCE_DB_TESTS !== "1")("AI decisions post, move and hold entries atomically", async () => {
+// Opt-in against the throwaway local D1, like database.test.ts. A mock model answers only
+// for this test's rows, so no provider is ever contacted.
+test.skipIf(!financeDbTestsEnabled)("AI decisions post, move and hold entries atomically", async () => {
   mock.module("server-only", () => ({}));
+  await ensureTestD1();
   const { getDb } = await import("@/lib/db");
   const { categorizeWithAi } = await import("./ai-service");
   const { cashFlows, categories: categoryTable, importedEntries } = await import("@/lib/db/schema");
@@ -235,16 +238,23 @@ test.skipIf(process.env.FINANCE_DB_TESTS !== "1")("AI decisions post, move and h
   }
 });
 
-test.skipIf(process.env.FINANCE_DB_TESTS !== "1")("a clear Jev choice is filed, a close one goes to Other, a logged twin is not posted twice, and another import is not a twin", async () => {
+test.skipIf(!financeDbTestsEnabled)("a clear Jev choice is filed, a close one goes to Other, a logged twin is not posted twice, and another import is not a twin", async () => {
   mock.module("server-only", () => ({}));
+  await ensureTestD1();
   const { getDb } = await import("@/lib/db");
   const { categorizeWithAi } = await import("./ai-service");
   const { cashFlows, categories: categoryTable, importedEntries } = await import("@/lib/db/schema");
   const db = getDb(), scope = `qa:${crypto.randomUUID()}`;
-  let categoryId: number | undefined, ids: string[] = [];
+  let categoryId: number | undefined, otherCreated: number | undefined, ids: string[] = [];
   try {
     const [created] = await db.insert(categoryTable).values({ name: scope, color: "#112233", kind: "expense" }).returning();
     categoryId = created.id;
+    // No seed rows in the throwaway D1: the close-call path files to "Other", so make sure it exists.
+    const [existingOther] = await db.select().from(categoryTable).where(and(eq(categoryTable.kind, "expense"), eq(categoryTable.name, "Other"), eq(categoryTable.archived, false)));
+    if (!existingOther) {
+      const [insertedOther] = await db.insert(categoryTable).values({ name: "Other", color: "#888888", kind: "expense" }).returning();
+      otherCreated = insertedOther.id;
+    }
     const rows = await db.insert(importedEntries).values([
       { provider: "wise", accountKey: scope, externalId: "SURE", occurredOn: "2001-03-01", kind: "payment", amount: -12, currency: "PHP", description: `${scope} confident` },
       { provider: "wise", accountKey: scope, externalId: "CLOSE", occurredOn: "2001-03-02", kind: "payment", amount: -8, currency: "PHP", description: `${scope} unsure` },
@@ -287,5 +297,6 @@ test.skipIf(process.env.FINANCE_DB_TESTS !== "1")("a clear Jev choice is filed, 
     await db.delete(cashFlows).where(eq(cashFlows.description, `${scope} logged`));
     if (ids.length) await db.delete(importedEntries).where(inArray(importedEntries.id, ids));
     if (categoryId) await db.delete(categoryTable).where(eq(categoryTable.id, categoryId));
+    if (otherCreated != null) await db.delete(categoryTable).where(eq(categoryTable.id, otherCreated));
   }
 });

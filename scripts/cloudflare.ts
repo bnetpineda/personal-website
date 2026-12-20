@@ -47,7 +47,6 @@ const D1_TABLE =
   "CREATE TABLE IF NOT EXISTS revalidations (tag TEXT NOT NULL, revalidatedAt INTEGER NOT NULL, stale INTEGER, expire INTEGER default NULL, UNIQUE(tag) ON CONFLICT REPLACE);";
 
 const REQUIRED_LIVE_KEYS = [
-  "DATABASE_URL",
   "ADMIN_PASSWORD_HASH",
   "ADMIN_SESSION_SECRET",
   "CRON_SECRET",
@@ -154,17 +153,15 @@ export function weakLiveKeys(live: Record<string, string>): string[] {
   });
 }
 
-/** Every value from the live file and .env.local, plus the two secrets a CI run has in its environment. */
+/** Every value from the live file and .env.local, plus deployment credentials. */
 function secretEntries(live: Record<string, string>): Array<[string, string]> {
   const local = readEnvFile(path.join(process.cwd(), ".env.local"));
   const entries: Array<[string, string]> = [
     ...Object.entries(local),
     ...Object.entries(live),
   ];
-  for (const key of ["DATABASE_URL", "CLOUDFLARE_API_TOKEN"]) {
-    const value = process.env[key];
-    if (value) entries.push([key, value]);
-  }
+  const token = process.env.CLOUDFLARE_API_TOKEN;
+  if (token) entries.push(["CLOUDFLARE_API_TOKEN", token]);
   return entries;
 }
 
@@ -262,23 +259,15 @@ export function cacheEntries(cacheDir: string): CacheEntry[] {
 
 /** Serialize the live values as one JSON object, leaving empty values out. */
 export function buildSecretsJson(live: Record<string, string>): string {
-  const entries = Object.entries(live).filter(([, value]) => value !== "");
+  const entries = Object.entries(live).filter(([key, value]) =>
+    value !== "" && !/^(PROD_)?DATABASE_URL(_UNPOOLED)?$/.test(key)
+  );
   return JSON.stringify(Object.fromEntries(entries));
 }
 
 /** A deploy arg list is a dry run when it contains --dry-run. */
 export function isDryRun(args: string[]): boolean {
   return args.includes("--dry-run");
-}
-
-/** DATABASE_URL for a live build: the live file, then the process env, then an empty string. */
-export function liveDatabaseUrl(
-  live: Record<string, string>,
-  env: Record<string, string | undefined>,
-): string {
-  if (live.DATABASE_URL) return live.DATABASE_URL;
-  if (env.DATABASE_URL) return env.DATABASE_URL;
-  return "";
 }
 
 /**
@@ -334,11 +323,13 @@ function liveEnvPath(): string {
   return process.env.LIVE_ENV_FILE ?? path.join(process.cwd(), ".env.live");
 }
 
-/** The child environment for a live build: the current env, the live values on top, and DATABASE_URL set. */
+/** Do not pass credentials from the previous storage backend into a new build. */
 function liveBuildEnv(live: Record<string, string>): Record<string, string | undefined> {
   const env: Record<string, string | undefined> = { ...process.env };
   for (const [key, value] of Object.entries(live)) env[key] = value;
-  env.DATABASE_URL = liveDatabaseUrl(live, process.env);
+  for (const key of Object.keys(env)) {
+    if (/^(PROD_)?DATABASE_URL(_UNPOOLED)?$/.test(key)) delete env[key];
+  }
   return env;
 }
 
@@ -446,6 +437,8 @@ async function previewCommand(node: string, args: string[]): Promise<void> {
   run(node, [
     WRANGLER,
     "dev",
+    "--local",
+    "--infer-origin-from-routes=false",
     "--port",
     "8791",
     "--env-file",
@@ -455,6 +448,17 @@ async function previewCommand(node: string, args: string[]): Promise<void> {
 }
 
 async function deployCommand(node: string, args: string[]): Promise<void> {
+  if (!isDryRun(args)) {
+    const config = Bun.JSONC.parse(fs.readFileSync("wrangler.jsonc", "utf8")) as {
+      d1_databases: Array<{ binding: string; database_id: string }>;
+    };
+    const finance = config.d1_databases.find((db) => db.binding === "FINANCE_DB");
+    const tags = config.d1_databases.find((db) => db.binding === "NEXT_TAG_CACHE_D1");
+    if (!finance?.database_id || finance.database_id.startsWith("00000000-") ||
+        finance.database_id === tags?.database_id) {
+      throw new Error("Set FINANCE_DB to the dedicated, verified finance database before deploying.");
+    }
+  }
   const live = readLiveEnv();
   run(node, [OPENNEXT_CLI, "build"], { env: liveBuildEnv(live) });
   scrubAndScan(live);

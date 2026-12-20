@@ -1,5 +1,5 @@
 import "server-only";
-import { and, gte, inArray, lte } from "drizzle-orm";
+import { and, gte, lte, sql } from "drizzle-orm";
 import { requireAdmin } from "@/lib/auth/session";
 import { getDb } from "@/lib/db";
 import { cashFlows, fxRateHistory } from "@/lib/db/schema";
@@ -17,7 +17,25 @@ import { LOOKBACK_DAYS, rateOn } from "@/lib/finance/fx-history";
 export async function recordedPesos(ids: readonly string[]): Promise<Map<string, number>> {
   if (!ids.length) return new Map();
   await requireAdmin();
-  const rows = await getDb().select({ id: cashFlows.id, amountPhp: cashFlows.amountPhp }).from(cashFlows).where(inArray(cashFlows.id, [...ids]));
+  // Id lists go through json_each (one bind, however long the page is), chunked so each bind
+  // stays far under D1's 100-binds-per-statement and 2 MB string limits.
+  const rows: { id: string; amountPhp: number }[] = [];
+  let chunk: string[] = [];
+  let chunkBytes = 2;
+  const flush = async () => {
+    if (!chunk.length) return;
+    rows.push(...await getDb().select({ id: cashFlows.id, amountPhp: cashFlows.amountPhp }).from(cashFlows)
+      .where(sql`${cashFlows.id} in (select value from json_each(${JSON.stringify(chunk)}))`));
+    chunk = [];
+    chunkBytes = 2;
+  };
+  for (const id of ids) {
+    const size = JSON.stringify(id).length + 1;
+    if (chunk.length && chunkBytes + size > 256_000) await flush();
+    chunk.push(id);
+    chunkBytes += size;
+  }
+  await flush();
   return new Map(rows.map((r) => [r.id, r.amountPhp]));
 }
 
@@ -33,6 +51,6 @@ export async function savedRatesOn(wanted: readonly { currency: string; on: stri
   const history = await getDb()
     .select({ currency: fxRateHistory.currency, on: fxRateHistory.on, rate: fxRateHistory.rateToPhp })
     .from(fxRateHistory)
-    .where(and(inArray(fxRateHistory.currency, [...new Set(pairs.map((p) => p.currency))]), gte(fxRateHistory.on, addDays(days[0], -LOOKBACK_DAYS)), lte(fxRateHistory.on, days[days.length - 1])));
+    .where(and(sql`${fxRateHistory.currency} in (select value from json_each(${JSON.stringify([...new Set(pairs.map((p) => p.currency))])}))`, gte(fxRateHistory.on, addDays(days[0], -LOOKBACK_DAYS)), lte(fxRateHistory.on, days[days.length - 1])));
   return (currency, on) => (currency === BASE_CURRENCY ? 1 : rateOn(history, currency, on));
 }

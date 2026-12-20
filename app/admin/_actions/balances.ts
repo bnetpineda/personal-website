@@ -1,9 +1,10 @@
 "use server";
 
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { after } from "next/server";
 import { requireAdmin } from "@/lib/auth/session";
 import { getDb } from "@/lib/db";
+import { adjustedDebtBalance } from "@/lib/db/money";
 import { cashFlows, categories, holdings, liabilities } from "@/lib/db/schema";
 import { round2 } from "@/lib/finance/calc";
 import { debtPaymentSchema, failure, idSchema, invalid, liabilitySchema, manualAccountSchema, type FormState } from "@/lib/finance/schemas";
@@ -165,9 +166,9 @@ export async function payDebt(_prev: DebtPaymentResult, formData: FormData): Pro
   }
 
   // Paying more than is owed clears the balance; the expense still records what was paid.
-  const reduced = Math.min(input.amount, debt.balance);
+  const reduced = Math.min(Number(liabilities.balance.mapToDriverValue(input.amount)), debt.balance);
   const entryId = input.logExpense ? crypto.randomUUID() : null;
-  const update = db.update(liabilities).set({ balance: sql`greatest(${liabilities.balance} - ${reduced}, 0)` }).where(eq(liabilities.id, debt.id));
+  const update = db.update(liabilities).set({ balance: adjustedDebtBalance(-reduced) }).where(eq(liabilities.id, debt.id));
   if (entryId) {
     await db.batch([update, db.insert(cashFlows).values({
       id: entryId, kind: "expense", occurredOn: input.occurredOn, amount: input.amount, currency: debt.currency,
@@ -192,13 +193,17 @@ export async function undoDebtPayment(undo: { liabilityId: string; reduced: numb
   }
   const db = getDb();
   if (entryId?.success) {
-    // One statement: the balance comes back only if this call removed the logged expense.
-    const restored = await db.execute(sql`
-      with removed as (delete from ${cashFlows} where ${cashFlows.id} = ${entryId.data} and ${cashFlows.liabilityId} = ${liabilityId.data} returning id)
-      update ${liabilities} set balance = balance + ${undo.reduced}, updated_at = now()
-      where ${liabilities.id} = ${liabilityId.data} and exists (select 1 from removed) returning id`);
-    return done(restored.rows.length ? "Payment undone." : "That payment was already undone.");
+    // One atomic D1 batch: the balance comes back only if the logged expense is still there,
+    // and only then is it deleted (a second Undo matches neither statement).
+    const [restored] = await db.batch([
+      db.update(liabilities).set({ balance: adjustedDebtBalance(undo.reduced) })
+        .where(and(eq(liabilities.id, liabilityId.data),
+          sql`exists (select 1 from ${cashFlows} where ${cashFlows.id} = ${entryId.data} and ${cashFlows.liabilityId} = ${liabilityId.data})`))
+        .returning({ id: liabilities.id }),
+      db.delete(cashFlows).where(and(eq(cashFlows.id, entryId.data), eq(cashFlows.liabilityId, liabilityId.data))),
+    ]);
+    return done(restored.length ? "Payment undone." : "That payment was already undone.");
   }
-  await db.update(liabilities).set({ balance: sql`${liabilities.balance} + ${undo.reduced}` }).where(eq(liabilities.id, liabilityId.data));
+  await db.update(liabilities).set({ balance: adjustedDebtBalance(undo.reduced) }).where(eq(liabilities.id, liabilityId.data));
   return done("Payment undone.");
 }

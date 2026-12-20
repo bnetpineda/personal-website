@@ -1,6 +1,6 @@
 import "server-only";
 import { gunzipSync } from "node:zlib";
-import type { PgTable } from "drizzle-orm/pg-core";
+import type { SQLiteTable } from "drizzle-orm/sqlite-core";
 import type { BatchItem } from "drizzle-orm/batch";
 import { getDb } from "@/lib/db";
 import {
@@ -64,29 +64,58 @@ export async function previewBackup(backup: Backup): Promise<RestorePlan["counts
   return planRestore(backup, await loadExisting()).counts;
 }
 
-const ROWS_PER_INSERT = 500;
-/** Each batch is one transaction over HTTP; a very large restore runs as a few, in order (re-running finishes a partial one). */
+/**
+ * D1 allows 100 bound parameters per statement, so an insert holds at most 90 divided by the
+ * widest row's column count. Each batch is one D1 transaction; a very large restore runs as a
+ * few, in order (re-running finishes a partial one).
+ */
 const ROWS_PER_BATCH = 4000;
+const MAX_PARAMS_PER_STATEMENT = 90;
+
+type BatchStatements = { statement: BatchItem<"sqlite">; size: number }[];
+
+/** Runs statement groups in transactional batches of at most ROWS_PER_BATCH rows, in order. */
+async function runBatches(items: BatchStatements): Promise<void> {
+  const db = getDb();
+  for (let start = 0; start < items.length;) {
+    let end = start, size = 0;
+    while (end < items.length && (end === start || size + items[end].size <= ROWS_PER_BATCH)) size += items[end++].size;
+    const [first, ...rest] = items.slice(start, end).map((item) => item.statement);
+    await db.batch([first!, ...rest]);
+    start = end;
+  }
+}
 
 /** Inserts the backup's new rows and returns how many were added per table. */
 export async function restoreBackup(backup: Backup): Promise<RestorePlan["counts"]> {
   const db = getDb();
   const plan = planRestore(backup, await loadExisting());
+
+  const statementsFor = <T extends SQLiteTable>(table: T, values: T["$inferInsert"][]): BatchStatements => {
+    if (!values.length) return [];
+    let perRow = 1;
+    for (const v of values) perRow = Math.max(perRow, Object.values(v as Record<string, unknown>).filter((x) => x !== undefined).length);
+    const perInsert = Math.max(1, Math.floor(MAX_PARAMS_PER_STATEMENT / perRow));
+    const items: BatchStatements = [];
+    for (let i = 0; i < values.length; i += perInsert) {
+      const part = values.slice(i, i + perInsert);
+      items.push({ statement: db.insert(table).values(part as never).onConflictDoNothing(), size: part.length });
+    }
+    return items;
+  };
+
   if (plan.rows.categories.length) {
     // Serial ids: new categories get fresh ones, then every reference is remapped by kind and name.
-    await db.insert(categories).values(plan.rows.categories.map((c) => ({
+    await runBatches(statementsFor(categories, plan.rows.categories.map((c) => ({
       kind: c.kind, name: c.name, color: c.color, monthlyBudget: c.monthlyBudget, sortOrder: c.sortOrder, archived: c.archived, createdAt: c.createdAt, updatedAt: c.updatedAt,
-    }))).onConflictDoNothing();
+    }))));
   }
   const ids = categoryIdMap(backup, await db.select({ id: categories.id, kind: categories.kind, name: categories.name }).from(categories));
   const rows = withCategoryIds(plan.rows, ids);
 
-  const items: { statement: BatchItem<"pg">; size: number }[] = [];
-  const add = <T extends PgTable>(table: T, values: T["$inferInsert"][]) => {
-    for (let i = 0; i < values.length; i += ROWS_PER_INSERT) {
-      const part = values.slice(i, i + ROWS_PER_INSERT);
-      items.push({ statement: db.insert(table).values(part as never).onConflictDoNothing(), size: part.length });
-    }
+  const items: BatchStatements = [];
+  const add = <T extends SQLiteTable>(table: T, values: T["$inferInsert"][]) => {
+    items.push(...statementsFor(table, values));
   };
   // Order matters: each table after the ones it refers to.
   add(holdings, rows.holdings);
@@ -105,12 +134,6 @@ export async function restoreBackup(backup: Backup): Promise<RestorePlan["counts
   add(investmentSyncs, rows.investmentSyncs);
   add(notificationDismissals, rows.notificationDismissals);
 
-  for (let start = 0; start < items.length;) {
-    let end = start, size = 0;
-    while (end < items.length && (end === start || size + items[end].size <= ROWS_PER_BATCH)) size += items[end++].size;
-    const [first, ...rest] = items.slice(start, end).map((item) => item.statement);
-    await db.batch([first, ...rest]);
-    start = end;
-  }
+  await runBatches(items);
   return plan.counts;
 }

@@ -10,7 +10,6 @@ import {
   collectNeedles,
   computeR2Key,
   isDryRun,
-  liveDatabaseUrl,
   parseEnv,
   scanForSecrets,
   scrubEnv,
@@ -112,7 +111,6 @@ test("unscannableKeys names each secret that is set but too short to look for", 
 
 test("weakLiveKeys names a required live secret that is too short, and no other key", () => {
   const strong = {
-    DATABASE_URL: "postgresql://user:long-password@ep-foo.aws.neon.tech/db",
     ADMIN_PASSWORD_HASH: "scrypt$16384$8$1$salt$hash",
     ADMIN_SESSION_SECRET: "a-long-enough-session-secret",
     CRON_SECRET: "a-long-enough-cron-secret",
@@ -124,7 +122,7 @@ test("weakLiveKeys names a required live secret that is too short, and no other 
   ]);
   // A missing or empty one is the "missing" warning's job, and a short value under another key is only reported by the scan.
   expect(weakLiveKeys({ ...strong, CRON_SECRET: "" })).toEqual([]);
-  expect(weakLiveKeys({ DATABASE_URL: strong.DATABASE_URL })).toEqual([]);
+  expect(weakLiveKeys({ CRON_SECRET: strong.CRON_SECRET })).toEqual([]);
   expect(weakLiveKeys({ ...strong, SOME_FLAG: "on" })).toEqual([]);
 });
 
@@ -246,16 +244,20 @@ test("scrubEnv fails when the file is missing", () => {
   }
 });
 
-test("buildSecretsJson leaves empty values out and preserves special characters", () => {
+test("buildSecretsJson omits previous database credentials and preserves other special characters", () => {
   const json = buildSecretsJson({
     DATABASE_URL: "postgresql://u:p$w@h/db",
+    PROD_DATABASE_URL_UNPOOLED: "old-direct",
+    DATABASE_URL_UNPOOLED: "old-development",
     EMPTY: "",
     QUOTED: 'he said "hi" = done',
     DOLLAR: "$100 $200",
   });
   const parsed = JSON.parse(json);
   expect(parsed.EMPTY).toBeUndefined();
-  expect(parsed.DATABASE_URL).toBe("postgresql://u:p$w@h/db");
+  expect(parsed.DATABASE_URL).toBeUndefined();
+  expect(parsed.PROD_DATABASE_URL_UNPOOLED).toBeUndefined();
+  expect(parsed.DATABASE_URL_UNPOOLED).toBeUndefined();
   expect(parsed.QUOTED).toBe('he said "hi" = done');
   expect(parsed.DOLLAR).toBe("$100 $200");
 });
@@ -271,11 +273,4 @@ test("isDryRun detects --dry-run", () => {
   expect(isDryRun(["--dry-run"])).toBe(true);
   expect(isDryRun([])).toBe(false);
   expect(isDryRun(["--outdir", "x"])).toBe(false);
-});
-
-test("liveDatabaseUrl prefers the live file, then the process env, then an empty string", () => {
-  expect(liveDatabaseUrl({ DATABASE_URL: "live-url" }, { DATABASE_URL: "env-url" })).toBe("live-url");
-  expect(liveDatabaseUrl({}, { DATABASE_URL: "env-url" })).toBe("env-url");
-  expect(liveDatabaseUrl({}, {})).toBe("");
-  expect(liveDatabaseUrl({ DATABASE_URL: "" }, { DATABASE_URL: "env-url" })).toBe("env-url");
 });

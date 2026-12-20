@@ -1,6 +1,6 @@
 "use server";
 
-import { eq, inArray } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/auth/session";
 import { getDb } from "@/lib/db";
@@ -145,7 +145,8 @@ export async function postRecurring(occurrences: { id: string; on: string }[]): 
   const db = getDb();
 
   const ids = [...new Set(parsed.data.map((o) => o.id))];
-  const rows = await db.select().from(recurringCashFlows).where(inArray(recurringCashFlows.id, ids));
+  // One json_each bind for the ids (D1 allows 100 binds per statement).
+  const rows = await db.select().from(recurringCashFlows).where(sql`${recurringCashFlows.id} in (select value from json_each(${JSON.stringify(ids)}))`);
   if (rows.length === 0) return failure("Those items no longer exist.");
 
   const daysOf = (id: string) => [...new Set(parsed.data.filter((o) => o.id === id).map((o) => o.on))].sort();
@@ -181,11 +182,17 @@ export async function postRecurring(occurrences: { id: string; on: string }[]): 
   if (entries.length === 0) return failure(`No FX rate for ${skipped.join(", ")} yet — try again.`);
 
   // Duplicates (already posted by the cron or another tab) are skipped by the unique index.
-  const insert = db.insert(cashFlows).values(entries).onConflictDoNothing().returning({ id: cashFlows.id });
-  const [inserted] = await db.batch([insert, ...cursors]);
+  // Entries go in 6-row INSERTs (11 binds per row, headroom for id/timestamp defaults under
+  // D1's 100 binds per statement), all in the one batch below so the post stays atomic.
+  const inserts = [];
+  for (let i = 0; i < entries.length; i += 6) {
+    inserts.push(db.insert(cashFlows).values(entries.slice(i, i + 6)).onConflictDoNothing().returning({ id: cashFlows.id }));
+  }
+  const [firstInsert, ...restInserts] = inserts;
+  const results = await db.batch([firstInsert, ...restInserts, ...cursors]);
   refreshAdmin();
 
-  const posted = inserted.length;
+  const posted = results.slice(0, inserts.length).reduce((n: number, r) => n + (r as { id: string }[]).length, 0);
   const message =
     posted === 0 ? "Already posted." : posted === 1 ? `Posted ${entries[0].description}.` : `Posted ${posted} entries.`;
   return { ok: true, message: skipped.length ? `${message} Skipped ${skipped.join(", ")} (no FX rate).` : message };

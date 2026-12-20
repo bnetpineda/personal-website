@@ -1,6 +1,6 @@
 /*
  * Single source of truth for finance enums, labels and colors.
- * Imported by the DB schema (pgEnum values), server code and client components alike,
+ * Imported by the DB schema (enum values), server code and client components alike,
  * so it must stay free of server-only imports.
  */
 

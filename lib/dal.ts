@@ -1,7 +1,8 @@
 import "server-only";
-import { and, asc, count, desc, eq, getTableColumns, gte, ilike, inArray, isNotNull, isNull, lt, lte, max, or, sql, sum, type AnyColumn, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, getTableColumns, gte, inArray, isNotNull, isNull, lt, lte, max, or, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { requireAdmin } from "@/lib/auth/session";
 import { getDb } from "@/lib/db";
+import { totalAmountPhp } from "@/lib/db/money";
 import {
   cashFlows,
   categories,
@@ -100,9 +101,6 @@ const cashFlowWithCategory = {
 
 export type CashFlowRow = Awaited<ReturnType<typeof getCashFlows>>[number];
 
-/** Escapes LIKE wildcards so a search for "50%" matches literally. */
-const likeTerm = (q: string) => `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-
 /** Entries per page of an all-time search (see lib/finance/entry-filters.ts). */
 export const SEARCH_LIMIT = SEARCH_PAGE_SIZE;
 /** Safety cap for one month's list, an export, or a search grown page by page (far above real use). */
@@ -126,13 +124,15 @@ export async function getCashFlows({ kind, category, month, q, filters, limit }:
   const searching = isSearching(f);
   if (searching) {
     if (f.q) {
-      const term = likeTerm(f.q);
-      where.push(or(ilike(cashFlows.description, term), ilike(cashFlows.notes, term), ilike(cashFlows.account, term), ilike(categories.name, term)));
+      // Case-insensitive substring match (no LIKE pattern limit, and %/_ in the term stay literal).
+      const contains = (column: AnyColumn) => sql`instr(lower(coalesce(${column}, '')), lower(${f.q})) > 0`;
+      where.push(or(contains(cashFlows.description), contains(cashFlows.notes), contains(cashFlows.account), contains(categories.name)));
     }
     if (f.from) where.push(gte(cashFlows.occurredOn, f.from));
     if (f.to) where.push(lte(cashFlows.occurredOn, f.to));
-    if (f.min != null) where.push(gte(cashFlows.amountPhp, f.min));
-    if (f.max != null) where.push(lte(cashFlows.amountPhp, f.max));
+    // Amounts are stored as decimal text, so cast before comparing numerically.
+    if (f.min != null) where.push(sql`cast(${cashFlows.amountPhp} as real) >= ${f.min}`);
+    if (f.max != null) where.push(sql`cast(${cashFlows.amountPhp} as real) <= ${f.max}`);
     if (f.account) where.push(eq(sql`lower(${cashFlows.account})`, f.account.toLowerCase()));
   } else if (month) {
     const { start, end } = monthRange(month);
@@ -156,37 +156,36 @@ export type EntrySuggestion = EntryHint & { kind: CashFlowKind };
  */
 export async function getEntrySuggestions(limit = 150): Promise<EntrySuggestion[]> {
   await requireAdmin();
-  const f = cashFlows;
-  const latest = <T>(column: AnyColumn) => sql<T>`(array_agg(${column} order by ${f.createdAt} desc))[1]`;
+  const db = getDb();
+  // Keep the five most recent samples together in one read, even when the history spans
+  // thousands of older entries. Only samples in the newest row's currency are comparable.
   const [past, rules] = await Promise.all([
-    getDb()
-      .select({
-        kind: f.kind,
-        description: latest<string>(f.description),
-        categoryId: latest<number>(f.categoryId),
-        account: latest<string | null>(f.account),
-        currency: latest<string>(f.currency),
-        // The last five amounts in the latest currency; typicalAmount keeps one only when they agree.
-        recent: sql<string[]>`(array_agg(${f.amount}::text order by ${f.createdAt} desc))[1:5]`,
-        currencies: sql<string[]>`(array_agg(${f.currency}::text order by ${f.createdAt} desc))[1:5]`,
-      })
-      .from(f)
-      .innerJoin(categories, eq(f.categoryId, categories.id))
-      .where(eq(categories.archived, false))
-      .groupBy(f.kind, sql`lower(${f.description})`)
-      .orderBy(desc(max(f.createdAt)))
-      .limit(limit),
-    getDb()
-      .select({ kind: categoryRules.kind, contains: categoryRules.contains, categoryId: categoryRules.categoryId })
+    db.all<{
+      kind: CashFlowKind; description: string; categoryId: number; account: string | null;
+      currency: string; recent: string;
+    }>(sql`
+      with ranked as (
+        select f.*, row_number() over recent as position,
+          json_group_array(json_array(f.amount, f.currency)) over recent as samples
+        from cash_flows f join categories c on c.id = f.category_id
+        where c.archived = 0
+        window recent as (
+          partition by f.kind, lower(f.description) order by f.created_at desc, f.id
+          rows between current row and 4 following
+        )
+      )
+      select kind, description, category_id as categoryId, account, currency, samples as recent
+      from ranked where position = 1 order by created_at desc, id limit ${limit}`),
+    db.select({ kind: categoryRules.kind, contains: categoryRules.contains, categoryId: categoryRules.categoryId })
       .from(categoryRules)
       .innerJoin(categories, eq(categoryRules.categoryId, categories.id))
       .where(and(eq(categoryRules.enabled, true), eq(categories.archived, false))),
   ]);
   return [
-    ...past.map(({ recent, currencies, ...row }) => ({
-      ...row,
-      amount: typicalAmount(recent.filter((_, i) => currencies[i] === row.currency).map(Number)),
-    })),
+    ...past.map(({ recent, ...row }) => {
+      const samples = JSON.parse(recent) as [string, string][];
+      return { ...row, amount: typicalAmount(samples.filter(([, c]) => c === row.currency).map(([a]) => Number(a))) };
+    }),
     ...rules.map((r) => ({ kind: r.kind, description: r.contains, categoryId: r.categoryId, account: null, currency: null, amount: null, rule: true })),
   ];
 }
@@ -196,7 +195,7 @@ export async function getCategoryTotals(kind: CashFlowKind, month: string): Prom
   await requireAdmin();
   const { start, end } = monthRange(month);
   const rows = await getDb()
-    .select({ categoryId: cashFlows.categoryId, total: sum(cashFlows.amountPhp).mapWith(Number) })
+    .select({ categoryId: cashFlows.categoryId, total: totalAmountPhp })
     .from(cashFlows)
     .where(and(eq(cashFlows.kind, kind), gte(cashFlows.occurredOn, start), lt(cashFlows.occurredOn, end)))
     .groupBy(cashFlows.categoryId);
@@ -207,7 +206,7 @@ export async function getCategoryTotals(kind: CashFlowKind, month: string): Prom
 export async function getPeriodTotals(start: string, end: string) {
   await requireAdmin();
   const rows = await getDb()
-    .select({ kind: cashFlows.kind, total: sum(cashFlows.amountPhp).mapWith(Number) })
+    .select({ kind: cashFlows.kind, total: totalAmountPhp })
     .from(cashFlows)
     .where(and(gte(cashFlows.occurredOn, start), lt(cashFlows.occurredOn, end)))
     .groupBy(cashFlows.kind);
@@ -222,9 +221,9 @@ export async function getMonthlyTotals(endMonth: string, months: number): Promis
   await requireAdmin();
   const start = monthRange(addMonths(endMonth, -(months - 1))).start;
   const end = monthRange(endMonth).end;
-  const month = sql<string>`to_char(${cashFlows.occurredOn}, 'YYYY-MM')`;
+  const month = sql<string>`substr(${cashFlows.occurredOn}, 1, 7)`;
   const rows = await getDb()
-    .select({ month, kind: cashFlows.kind, total: sum(cashFlows.amountPhp).mapWith(Number) })
+    .select({ month, kind: cashFlows.kind, total: totalAmountPhp })
     .from(cashFlows)
     .where(and(gte(cashFlows.occurredOn, start), lt(cashFlows.occurredOn, end)))
     .groupBy(month, cashFlows.kind);
@@ -234,7 +233,7 @@ export async function getMonthlyTotals(endMonth: string, months: number): Promis
 /** Every month with entries and which kinds it has, newest first: where the Overview opens and what the month picker marks. */
 export async function getRecordedMonths(): Promise<{ month: string; kind: CashFlowKind }[]> {
   await requireAdmin();
-  const month = sql<string>`to_char(${cashFlows.occurredOn}, 'YYYY-MM')`;
+  const month = sql<string>`substr(${cashFlows.occurredOn}, 1, 7)`;
   return getDb().selectDistinct({ month, kind: cashFlows.kind }).from(cashFlows).orderBy(desc(month));
 }
 
@@ -257,7 +256,13 @@ export async function getLastEntryDefaults(kind: CashFlowKind) {
   const [row] = await getDb()
     .select({ categoryId: cashFlows.categoryId, account: cashFlows.account, currency: cashFlows.currency })
     .from(cashFlows)
-    .where(and(eq(cashFlows.kind, kind), isNull(cashFlows.recurringId), ...IMPORTER_NOTE_PATTERNS.map((pattern) => sql`coalesce(${cashFlows.notes}, '') not like ${pattern}`)))
+    .where(and(eq(cashFlows.kind, kind), isNull(cashFlows.recurringId), ...IMPORTER_NOTE_PATTERNS.map((pattern) => {
+      // Patterns are "<prefix>%": compare the prefix case-sensitively, as Postgres LIKE did.
+      const prefix = pattern.endsWith("%") ? pattern.slice(0, -1) : pattern;
+      return /[%_]/.test(prefix)
+        ? sql`coalesce(${cashFlows.notes}, '') not like ${pattern}`
+        : sql`substr(coalesce(${cashFlows.notes}, ''), 1, ${prefix.length}) <> ${prefix}`;
+    })))
     .orderBy(desc(cashFlows.createdAt))
     .limit(1);
   return row ?? null;
@@ -300,7 +305,7 @@ export async function getIncomeForYear(year: number) {
 /** The years with any recorded income, newest first. */
 export async function getIncomeYears(): Promise<number[]> {
   await requireAdmin();
-  const year = sql<number>`extract(year from ${cashFlows.occurredOn})::int`;
+  const year = sql<number>`cast(substr(${cashFlows.occurredOn}, 1, 4) as integer)`;
   const rows = await getDb().selectDistinct({ year }).from(cashFlows).where(eq(cashFlows.kind, "income")).orderBy(desc(year));
   return rows.map((r) => Number(r.year));
 }
@@ -310,7 +315,7 @@ export async function getTaxWithheld(year: number) {
   await requireAdmin();
   const e = importedEntries;
   const rows = await getDb()
-    .select({ provider: e.provider, currency: e.currency, total: sql<string>`sum(abs(${e.amount}))` })
+    .select({ provider: e.provider, currency: e.currency, total: sql<number>`round(sum(abs(cast(${e.amount} as real))), 2)`.mapWith(Number) })
     .from(e)
     .where(and(eq(e.kind, "tax"), gte(e.occurredOn, `${year}-01-01`), lt(e.occurredOn, `${year + 1}-01-01`)))
     .groupBy(e.provider, e.currency);
@@ -331,7 +336,8 @@ export async function getManualAccounts() {
 /** Credit cards, loans and other debts, archived ones last. Only unarchived ones count in net worth. */
 export async function getDebts() {
   await requireAdmin();
-  return getDb().select().from(liabilities).orderBy(asc(liabilities.archived), desc(liabilities.balance));
+  // Balances are decimal text: order by the cast numeric value, not the text.
+  return getDb().select().from(liabilities).orderBy(asc(liabilities.archived), desc(sql`cast(${liabilities.balance} as real)`));
 }
 
 /** A month's own budgets by category; null means "no budget this month". Categories missing from it use their default. */
@@ -371,7 +377,7 @@ export async function getSnapshotsSince(anchor: string) {
   await requireAdmin();
   const s = netWorthSnapshots;
   return getDb().select().from(s)
-    .where(gte(s.snapshotDate, sql`coalesce((select max(${s.snapshotDate}) from ${s} where ${s.snapshotDate} <= ${anchor}), ${anchor}::date)`))
+    .where(gte(s.snapshotDate, sql`coalesce((select max(${s.snapshotDate}) from ${s} where ${s.snapshotDate} <= ${anchor}), ${anchor})`))
     .orderBy(asc(s.snapshotDate));
 }
 
@@ -384,11 +390,13 @@ export async function getPortfolioSnapshots() {
 /** Each investment account's latest saved balances (value, known cost and P/L), one row per account. */
 export async function getLatestPortfolioSnapshots() {
   await requireAdmin();
+  const p = portfolioSnapshots;
   return getDb()
-    .selectDistinctOn([portfolioSnapshots.provider])
-    .from(portfolioSnapshots)
-    .where(eq(portfolioSnapshots.source, "balances"))
-    .orderBy(portfolioSnapshots.provider, desc(portfolioSnapshots.snapshotDate));
+    .select()
+    .from(p)
+    .where(and(eq(p.source, "balances"),
+      sql`${p.snapshotDate} = (select max(p2.snapshot_date) from portfolio_snapshots p2 where p2.provider = portfolio_snapshots.provider and p2.source = 'balances')`))
+    .orderBy(p.provider, desc(p.snapshotDate));
 }
 
 /** Everything, for the JSON backup download. */

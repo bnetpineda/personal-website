@@ -1,16 +1,25 @@
 import { expect, mock, test } from "bun:test";
 import { eq } from "drizzle-orm";
+import { ensureTestD1, financeDbTestsEnabled } from "@/tests/test-d1";
 mock.module("server-only", () => ({}));
+if (financeDbTestsEnabled) await ensureTestD1();
 const { getDb } = await import("@/lib/db");
 const { moveRecurringCursor, postDueRecurring } = await import("./service");
 import { cashFlows, categories, recurringCashFlows } from "@/lib/db/schema";
 
-// Opt-in against the development DB only. Items are dated 2001 with an isolated description, and the
-// "today" passed in keeps real items (dated now) out of the run. Cleanup removes only what this test made.
-const dbTest = test.skipIf(process.env.FINANCE_DB_TESTS !== "1");
+// Opt-in against the throwaway local D1 only (tests/test-d1.ts). Items are dated 2001 with an
+// isolated description, and the "today" passed in keeps anything else out of the run. FX fetching
+// is stubbed out below, so no network is involved. Cleanup removes only what this test made.
+const dbTest = test.skipIf(!financeDbTestsEnabled);
 
 dbTest("postDueRecurring posts each occurrence once, advances the cursor and retries items without a rate", async () => {
   const db = getDb(), scope = `qa:${crypto.randomUUID()}`;
+  // No FX provider answers in tests: PHP needs no rate, and the ZZZ item must wait (not lose
+  // its occurrences) exactly as it would when the provider has no ZZZ rate.
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (): Promise<Response> => {
+    throw new Error("Network disabled in recurring database test");
+  }, { preconnect: realFetch.preconnect });
   let categoryId: number | undefined;
   try {
     const [category] = await db.insert(categories).values({ name: scope, color: "#112233", kind: "expense" }).returning();
@@ -44,6 +53,7 @@ dbTest("postDueRecurring posts each occurrence once, advances the cursor and ret
     const [moved] = await db.select().from(recurringCashFlows).where(eq(recurringCashFlows.id, rent.id));
     expect(moved.handledOn).toEqual(["2001-06-30"]);
   } finally {
+    globalThis.fetch = realFetch;
     if (categoryId != null) {
       await db.delete(cashFlows).where(eq(cashFlows.categoryId, categoryId));
       await db.delete(recurringCashFlows).where(eq(recurringCashFlows.categoryId, categoryId));

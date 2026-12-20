@@ -1,6 +1,6 @@
 import "server-only";
-import { and, desc, eq, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
-import { getDb } from "@/lib/db";
+import { and, desc, eq, gte, isNotNull, isNull, sql } from "drizzle-orm";
+import { d1Batch, getDb } from "@/lib/db";
 import { autoTaughtPayees, cashFlows, categories, categoryRules, importedEntries, type AutoTaughtEntry } from "@/lib/db/schema";
 import type { CashFlowKind } from "../constants";
 import { payeeKey } from "../payee";
@@ -54,13 +54,15 @@ export async function teachPayeeNow(payee: string, kind: CashFlowKind, categoryI
     ruleBefore: existing ? { categoryId: existing.categoryId, enabled: existing.enabled, autoPost: existing.autoPost } : null,
     entriesBefore: moving.map(({ id, categoryId, notes, importCategoryId, categorizedBy, aiReason }): AutoTaughtEntry => ({ id, categoryId, notes, importCategoryId, categorizedBy, aiReason })),
   });
+  // The id list travels as one JSON parameter: a per-id IN list would pass D1's 100-parameter limit.
+  const idList = JSON.stringify(ids), nowMs = now.getTime();
   const moves = ids.length ? [
-    db.update(cashFlows).set({ categoryId: category.id, notes: note, updatedAt: now }).where(inArray(cashFlows.id, ids)),
-    db.update(e).set({ categoryId: category.id, categorizedBy: "rule", aiReason: null, updatedAt: now }).where(inArray(e.id, ids)),
-  ] as const : [] as const;
-  if (auto) await db.batch([rule, record, ...moves]);
-  else if (moves.length) await db.batch([rule, ...moves]);
-  else await rule;
+    sql`update cash_flows set category_id = ${category.id}, notes = ${note}, updated_at = ${nowMs}
+      where id in (select value from json_each(${idList}))`,
+    sql`update imported_entries set category_id = ${category.id}, categorized_by = 'rule', ai_reason = null, updated_at = ${nowMs}
+      where id in (select value from json_each(${idList}))`,
+  ] : [];
+  await d1Batch([rule, ...(auto ? [record] : []), ...moves]);
   return { ok: true, moved: ids.length, message: `${payee} is ${category.name} from now on. Moved ${ids.length} past ${ids.length === 1 ? "entry" : "entries"}.` };
 }
 
@@ -84,9 +86,9 @@ export async function autoTeachPayees() {
 /** Auto-sorted payees from the last two weeks that can still be undone, newest first. */
 export async function recentAutoTaught(): Promise<AutoTaughtRow[]> {
   const t = autoTaughtPayees;
-  return getDb().select({ id: t.id, payee: t.payee, category: categories.name, entries: sql<number>`jsonb_array_length(${t.entriesBefore})`.mapWith(Number), createdAt: t.createdAt })
+  return getDb().select({ id: t.id, payee: t.payee, category: categories.name, entries: sql<number>`json_array_length(${t.entriesBefore})`.mapWith(Number), createdAt: t.createdAt })
     .from(t).innerJoin(categories, eq(categories.id, t.categoryId))
-    .where(and(isNull(t.undoneAt), gte(t.createdAt, sql`now() - interval '14 days'`)))
+    .where(and(isNull(t.undoneAt), gte(t.createdAt, new Date(Date.now() - 14 * 86_400_000))))
     .orderBy(desc(t.createdAt)).limit(20);
 }
 
@@ -101,27 +103,34 @@ export async function undoAutoTaught(id: string): Promise<{ ok: boolean; message
   if (!record) return { ok: false, message: "Already undone. Refresh the page." };
   const payload = JSON.stringify(record.entriesBefore.map((b) => ({ id: b.id, category_id: b.categoryId, notes: b.notes, import_category_id: b.importCategoryId, categorized_by: b.categorizedBy, ai_reason: b.aiReason })));
   const was = record.ruleBefore;
-  // One statement, so the entries, the rule and the record change together (or not at all, if undone twice).
-  const result = await db.execute(sql`
-    with mark as (update auto_taught_payees set undone_at = now() where id = ${id}::uuid and undone_at is null returning id),
-    before as (select * from jsonb_to_recordset(${payload}::jsonb) as x(id uuid, category_id integer, notes text, import_category_id integer, categorized_by text, ai_reason text)),
-    unchanged as (
-      select b.* from before b join imported_entries e on e.id = b.id join cash_flows f on f.id = b.id
-      where exists (select 1 from mark) and e.status = 'posted' and e.categorized_by = 'rule' and f.category_id = ${record.categoryId}
-    ),
-    flows as (update cash_flows f set category_id = u.category_id, notes = u.notes, updated_at = now() from unchanged u where f.id = u.id returning f.id),
-    entries as (
-      update imported_entries e set category_id = u.import_category_id, categorized_by = u.categorized_by, ai_reason = u.ai_reason, updated_at = now()
-      from unchanged u where e.id = u.id and e.id in (select id from flows) returning e.id
-    ),
-    restored_rule as (
-      update category_rules set category_id = ${was?.categoryId ?? null}::integer, enabled = ${was?.enabled ?? null}::boolean, auto_post = ${was?.autoPost ?? null}::boolean, updated_at = now()
-      where ${was != null} and id = ${record.ruleId}::uuid and category_id = ${record.categoryId} and exists (select 1 from mark) returning id
-    ),
-    removed_rule as (
-      delete from category_rules where ${was == null} and id = ${record.ruleId}::uuid and category_id = ${record.categoryId} and exists (select 1 from mark) returning id
-    )
-    select (select count(*) from mark)::int as undone, (select count(*) from entries)::int as entries`);
-  if (!Number(result.rows[0]?.undone)) return { ok: false, message: "Already undone. Refresh the page." };
+  // One batch transaction, so the entries, the rule and the record change together (or not at all, if
+  // undone twice). Check the open record throughout and stamp it last, inside the same transaction.
+  const nowMs = Date.now();
+  const before = sql`before as (select json_extract(item.value, '$.id') as id,
+      cast(json_extract(item.value, '$.category_id') as integer) as category_id, json_extract(item.value, '$.notes') as notes,
+      cast(json_extract(item.value, '$.import_category_id') as integer) as import_category_id,
+      json_extract(item.value, '$.categorized_by') as categorized_by, json_extract(item.value, '$.ai_reason') as ai_reason
+    from json_each(${payload}) as item)`;
+  const marked = sql`exists (select 1 from auto_taught_payees m where m.id = ${id} and m.undone_at is null)`;
+  const ruleStmt = was
+    ? sql`update category_rules set category_id = ${was.categoryId}, enabled = ${was.enabled ? 1 : 0}, auto_post = ${was.autoPost ? 1 : 0}, updated_at = ${nowMs}
+        where id = ${record.ruleId} and category_id = ${record.categoryId} and ${marked}`
+    : sql`delete from category_rules where id = ${record.ruleId} and category_id = ${record.categoryId} and ${marked}`;
+  const [, , , undone] = await d1Batch([
+    sql`with ${before}, unchanged as (
+        select b.* from before b join imported_entries e on e.id = b.id join cash_flows f on f.id = b.id
+        where ${marked} and e.status = 'posted' and e.categorized_by = 'rule' and f.category_id = ${record.categoryId})
+      update cash_flows set category_id = u.category_id, notes = u.notes, updated_at = ${nowMs}
+      from unchanged u where cash_flows.id = u.id`,
+    sql`with ${before}, unchanged as (
+        select b.* from before b join imported_entries e on e.id = b.id join cash_flows f on f.id = b.id
+        where ${marked} and e.status = 'posted' and e.categorized_by = 'rule' and f.category_id = b.category_id
+          and f.notes is b.notes and f.updated_at = ${nowMs})
+      update imported_entries set category_id = u.import_category_id, categorized_by = u.categorized_by, ai_reason = u.ai_reason, updated_at = ${nowMs}
+      from unchanged u where imported_entries.id = u.id`,
+    ruleStmt,
+    sql`update auto_taught_payees set undone_at = ${nowMs} where id = ${id} and undone_at is null returning id`,
+  ]);
+  if (!undone.length) return { ok: false, message: "Already undone. Refresh the page." };
   return { ok: true, message: `${record.payee} is back in Sort these, and won't be sorted automatically again.` };
 }

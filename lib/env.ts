@@ -20,7 +20,6 @@ function optional(name: string, check?: (value: string) => boolean): string | un
 }
 
 export const env = {
-  databaseUrl: () => required("DATABASE_URL", (v) => /^postgres(ql)?:\/\//.test(v)),
   adminPasswordHash: () => required("ADMIN_PASSWORD_HASH", (v) => v.startsWith("scrypt:")),
   sessionSecret: () => required("ADMIN_SESSION_SECRET", (v) => v.length >= 32),
   /** Encrypts saved account credentials (v2 envelopes). Unset: they stay keyed from the session secret (v1). */

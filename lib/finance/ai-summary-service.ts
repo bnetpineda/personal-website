@@ -1,8 +1,9 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import { createGateway, generateText, Output } from "ai";
-import { and, asc, desc, eq, gte, lt, sql, sum } from "drizzle-orm";
+import { and, asc, desc, eq, gte, lt, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
+import { totalAmountPhp } from "@/lib/db/money";
 import { accountConnections, aiSummaries, cashFlows, categories, categoryBudgets, goals, liabilities, netWorthSnapshots, recurringCashFlows } from "@/lib/db/schema";
 import { env } from "@/lib/env";
 import { buildSummaryFacts, buildSummaryPrompt, financeSummarySchema, hashableFacts, readSummary, tidySummary, type FinanceSummary, type SummaryFacts } from "./ai-summary";
@@ -34,22 +35,22 @@ export async function loadSummaryFacts(now = new Date()): Promise<SummaryFacts> 
   const db = getDb();
   const today = todayManila(now), current = currentMonth(now);
   const from = monthRange(addMonths(current, -12)).start, to = monthRange(current).end;
-  const month = sql<string>`to_char(${cashFlows.occurredOn}, 'YYYY-MM')`;
+  const month = sql<string>`substr(${cashFlows.occurredOn}, 1, 7)`;
   const [nw, fx, snapshots, debts, monthly, byCategory, allCategories, overrides, recurring, goalRows, connections, statementRows] = await Promise.all([
     currentNetWorth(),
     loadFxTable(),
     db.select({ date: netWorthSnapshots.snapshotDate, netWorth: netWorthSnapshots.netWorthPhp }).from(netWorthSnapshots).orderBy(asc(netWorthSnapshots.snapshotDate)),
     db.select().from(liabilities).where(eq(liabilities.archived, false)),
-    db.select({ month, kind: cashFlows.kind, total: sum(cashFlows.amountPhp).mapWith(Number) }).from(cashFlows)
+    db.select({ month, kind: cashFlows.kind, total: totalAmountPhp }).from(cashFlows)
       .where(and(gte(cashFlows.occurredOn, from), lt(cashFlows.occurredOn, to))).groupBy(month, cashFlows.kind),
-    db.select({ categoryId: cashFlows.categoryId, month, total: sum(cashFlows.amountPhp).mapWith(Number) }).from(cashFlows)
+    db.select({ categoryId: cashFlows.categoryId, month, total: totalAmountPhp }).from(cashFlows)
       .where(and(eq(cashFlows.kind, "expense"), gte(cashFlows.occurredOn, from), lt(cashFlows.occurredOn, to))).groupBy(cashFlows.categoryId, month),
     db.select().from(categories),
     db.select({ categoryId: categoryBudgets.categoryId, amount: categoryBudgets.amount }).from(categoryBudgets).where(eq(categoryBudgets.month, current)),
     db.select().from(recurringCashFlows),
     db.select().from(goals).where(eq(goals.archived, false)).orderBy(asc(goals.sortOrder)),
     db.select({ provider: accountConnections.provider, enabled: accountConnections.enabled, error: accountConnections.error, lastSyncedAt: accountConnections.lastSyncedAt,
-      includeInNetWorth: accountConnections.includeInNetWorth, asOf: sql<string | null>`${accountConnections.snapshot}->>'asOf'` }).from(accountConnections),
+      includeInNetWorth: accountConnections.includeInNetWorth, asOf: sql<string | null>`json_extract(${accountConnections.snapshot}, '$.asOf')` }).from(accountConnections),
     loadStatementMonths(),
   ]);
 
@@ -116,7 +117,7 @@ export async function writeAiSummary({ force = false }: { force?: boolean } = {}
   });
   const summary = tidySummary(output);
   await db.insert(aiSummaries).values({ model: modelId, inputHash, summary });
-  await db.execute(sql`delete from ${aiSummaries} where ${aiSummaries.id} not in (select id from ${aiSummaries} order by created_at desc limit ${KEEP})`);
+  await db.run(sql`delete from ${aiSummaries} where ${aiSummaries.id} not in (select id from ${aiSummaries} order by created_at desc limit ${KEEP})`);
   return { status: "written", summary };
 }
 

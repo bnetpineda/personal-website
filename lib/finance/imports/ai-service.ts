@@ -1,11 +1,12 @@
 import "server-only";
 import { createGateway, experimental_evaluate, generateText, Output, type Experimental_EvaluationModel, type LanguageModel } from "ai";
-import { and, asc, desc, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { cashFlows, categories, categoryRules, importedEntries, type ImportedEntry } from "@/lib/db/schema";
 import { SITE } from "@/lib/constants";
 import { env } from "@/lib/env";
-import { postingRates, twinCtes } from "./service";
+import { postingRates, postMatchedEntries } from "./service";
+import { postingAmounts } from "./posting";
 import { logError } from "@/lib/log";
 import { deadlineFor, timeLeft } from "../deadline";
 import { AI_BATCH_SIZE, aiOutputSchema, buildCategorizePrompt, buildEvaluationQuestion, ledgerDecision, rememberedDecision, routineDecision, settleEvaluation, unconvertibleDecision, validateDecisions,
@@ -24,6 +25,27 @@ const COUNTS = ["claimed", "linked", "posted", "duplicates", "held", "transfers"
 
 /** A language model answers a whole batch in one prompt; an evaluation model (Jev) answers one choice per entry. */
 export type Classifier = { kind: "language"; model: LanguageModel } | { kind: "evaluation"; model: Experimental_EvaluationModel };
+
+/** A claimed row as D1 returns it: decimals cast to real, timestamps as epoch-ms, trade as JSON text. */
+interface ClaimRow {
+  id: string; provider: string; accountKey: string; externalId: string; occurredOn: string; kind: string;
+  amount: number; currency: string; description: string; realizedPnl: number | null; trade: string | null;
+  status: string; categoryId: number | null; transferId: string | null; categorizedBy: string | null;
+  aiReason: string | null; aiSuggestion: string | null; aiAttemptedAt: number | null; twinCashFlowId: string | null;
+  createdAt: number; updatedAt: number;
+}
+
+function claimRowToEntry(row: ClaimRow): ImportedEntry {
+  return {
+    ...row,
+    provider: row.provider as ImportedEntry["provider"], kind: row.kind as ImportedEntry["kind"],
+    status: row.status as ImportedEntry["status"], categorizedBy: row.categorizedBy as ImportedEntry["categorizedBy"],
+    aiSuggestion: row.aiSuggestion as ImportedEntry["aiSuggestion"],
+    trade: typeof row.trade === "string" ? JSON.parse(row.trade) : row.trade,
+    aiAttemptedAt: row.aiAttemptedAt == null ? null : new Date(row.aiAttemptedAt),
+    createdAt: new Date(row.createdAt), updatedAt: new Date(row.updatedAt),
+  };
+}
 
 function configuredClassifier(apiKey: string): Classifier {
   const gateway = createGateway({ apiKey }), id = env.aiCategorizeModel();
@@ -53,16 +75,28 @@ export async function categorizeWithAi({ retry = false, limit = RUN_LIMIT, model
   result.ignored += await ignoreReversals(entryIds);
   result.linked = await linkExactTransfers(entryIds);
   await pairFiledTransfers();
-  const e = importedEntries;
-  const claimable = db.select({ id: e.id }).from(e).where(and(eq(e.status, "pending"),
-    retry ? undefined : or(isNull(e.aiAttemptedAt), lt(e.aiAttemptedAt, sql`now() - interval '1 hour'`)), entryIds ? inArray(e.id, entryIds) : undefined))
-    .orderBy(asc(e.occurredOn), asc(e.id)).limit(limit).for("update", { skipLocked: true });
-  const [claimed, options, examples] = await Promise.all([
-    // ARRAY() evaluates the locking subquery once; `IN (subquery)` can re-run it and overshoot the limit.
-    db.update(e).set({ aiAttemptedAt: new Date() }).where(sql`${e.id} = any(array(${claimable}))`).returning(),
+  const nowMs = Date.now();
+  // One UPDATE claims the batch: the MATERIALIZED claim CTE is evaluated once (so stamping rows cannot
+  // shrink it mid-update), and the single statement is atomic against overlapping runs.
+  const claimSql = sql`
+    with claim as materialized (
+      select id from imported_entries where status = 'pending'
+        ${retry ? sql`` : sql`and (ai_attempted_at is null or ai_attempted_at < ${nowMs - 3_600_000})`}
+        ${entryIds ? sql`and id in (select value from json_each(${JSON.stringify(entryIds)}))` : sql``}
+      order by occurred_on asc, id asc limit ${limit})
+    update imported_entries set ai_attempted_at = ${nowMs}
+    where id in (select id from claim) and status = 'pending'
+    returning id, provider, account_key as "accountKey", external_id as "externalId", occurred_on as "occurredOn", kind,
+      cast(amount as real) as amount, currency, description, cast(realized_pnl as real) as realizedPnl, trade, status,
+      category_id as "categoryId", transfer_id as "transferId", categorized_by as "categorizedBy", ai_reason as "aiReason",
+      ai_suggestion as "aiSuggestion", ai_attempted_at as "aiAttemptedAt", twin_cash_flow_id as "twinCashFlowId",
+      created_at as "createdAt", updated_at as "updatedAt"`;
+  const [claimedRows, options, examples] = await Promise.all([
+    db.all<ClaimRow>(claimSql),
     db.select().from(categories).where(eq(categories.archived, false)).orderBy(categories.kind, categories.sortOrder, categories.name),
     loadExamples(),
   ]);
+  const claimed = claimedRows.map(claimRowToEntry);
   result.claimed = claimed.length;
   const local = (entry: ImportedEntry) => unconvertibleDecision(entry) ?? (ledgerShortcut ? ledgerDecision(entry) : null) ?? routineDecision(entry, options, SITE.name)
     ?? rememberedDecision(entry, examples, options);
@@ -77,7 +111,8 @@ export async function categorizeWithAi({ retry = false, limit = RUN_LIMIT, model
       return { applied: await applyDecisions(decisions), rejected: rejected.length };
     } catch (error) {
       // Release the claim so the next sync or cron retries this batch (and a persistent failure surfaces as a notification).
-      await db.update(e).set({ aiAttemptedAt: null }).where(and(inArray(e.id, batch.map((entry) => entry.id)), eq(e.status, "pending")));
+      await db.run(sql`update imported_entries set ai_attempted_at = null where status = 'pending'
+        and id in (select value from json_each(${JSON.stringify(batch.map((entry) => entry.id))}))`);
       throw error;
     }
   }));
@@ -135,7 +170,8 @@ async function loadExamples(): Promise<AiExample[]> {
 /** Ignores unambiguous zero-net reversals and card refunds before they can reach Transactions. */
 async function ignoreReversals(entryIds?: string[]) {
   const db = getDb();
-  const candidates = await db.select().from(importedEntries).where(and(eq(importedEntries.status, "pending"), entryIds ? inArray(importedEntries.id, entryIds) : undefined))
+  const candidates = await db.select().from(importedEntries).where(and(eq(importedEntries.status, "pending"),
+    entryIds ? sql`${importedEntries.id} in (select value from json_each(${JSON.stringify(entryIds)}))` : undefined))
     .orderBy(desc(importedEntries.occurredOn)).limit(500);
   const sets = reversalSets(candidates);
   if (!sets.length) return 0;
@@ -143,20 +179,26 @@ async function ignoreReversals(entryIds?: string[]) {
     const groupId = crypto.randomUUID();
     return set.ids.map((id) => ({ id, group_id: groupId, expected: set.ids.length, reason: set.reason }));
   });
-  const result = await db.execute(sql`
-    with groups as (select * from jsonb_to_recordset(${JSON.stringify(payload)}::jsonb) as x(id uuid, group_id uuid, expected int, reason text)),
-    locked as materialized (select e.id, e.status, g.group_id, g.expected, g.reason from imported_entries e join groups g on g.id = e.id order by e.id for update of e),
-    complete as (select group_id from locked group by group_id, expected having count(*) filter (where status = 'pending') = expected)
-    update imported_entries e set status = 'ignored', category_id = null, categorized_by = 'ai',
-      ai_reason = l.reason, ai_suggestion = null, updated_at = now()
-    from locked l where e.id = l.id and l.group_id in (select group_id from complete) returning e.id`);
-  return result.rows.length;
+  // The completeness count runs inside the one UPDATE, so a group changed since it was picked is left alone.
+  const result = await db.all<{ id: string }>(sql`
+    with instructions as (select json_extract(item.value, '$.id') as id, json_extract(item.value, '$.group_id') as group_id,
+      cast(json_extract(item.value, '$.expected') as integer) as expected, json_extract(item.value, '$.reason') as reason
+      from json_each(${JSON.stringify(payload)}) as item)
+    update imported_entries set status = 'ignored', category_id = null, categorized_by = 'ai',
+      ai_reason = i.reason, ai_suggestion = null, updated_at = ${Date.now()}
+    from instructions i
+    where imported_entries.id = i.id and imported_entries.status = 'pending'
+      and (select count(*) from imported_entries as e2 join instructions as i2 on i2.id = e2.id
+        where i2.group_id = i.group_id and e2.status = 'pending') = i.expected
+    returning imported_entries.id`);
+  return result.length;
 }
 
 /** Links unambiguous transfer pairs (same currency, opposite amounts, 7 days) and Wise cross-currency conversions. */
 async function linkExactTransfers(entryIds?: string[]) {
   const db = getDb();
-  const candidates = await db.select().from(importedEntries).where(and(eq(importedEntries.status, "pending"), entryIds ? inArray(importedEntries.id, entryIds) : undefined))
+  const candidates = await db.select().from(importedEntries).where(and(eq(importedEntries.status, "pending"),
+    entryIds ? sql`${importedEntries.id} in (select value from json_each(${JSON.stringify(entryIds)}))` : undefined))
     .orderBy(desc(importedEntries.occurredOn)).limit(500);
   const sameCurrency = transferSuggestions(candidates);
   const pairedIds = new Set(sameCurrency.flatMap(([a, b]) => [a.id, b.id]));
@@ -170,14 +212,17 @@ async function linkExactTransfers(entryIds?: string[]) {
     const transferId = crypto.randomUUID();
     return [{ id: a.id, transfer_id: transferId, reason }, { id: b.id, transfer_id: transferId, reason }];
   });
-  const result = await db.execute(sql`
-    with pairs as (select * from jsonb_to_recordset(${JSON.stringify(payload)}::jsonb) as x(id uuid, transfer_id uuid, reason text)),
-    locked as materialized (select e.id, e.status, p.transfer_id, p.reason from imported_entries e join pairs p on p.id = e.id order by e.id for update of e),
-    complete as (select transfer_id from locked group by transfer_id having count(*) filter (where status = 'pending') = 2)
-    update imported_entries e set status = 'transfer', transfer_id = l.transfer_id, category_id = null, categorized_by = 'ai',
-      ai_reason = l.reason, ai_suggestion = null, updated_at = now()
-    from locked l where e.id = l.id and l.transfer_id in (select transfer_id from complete) returning e.id`);
-  return result.rows.length / 2;
+  const result = await db.all<{ id: string }>(sql`
+    with instructions as (select json_extract(item.value, '$.id') as id, json_extract(item.value, '$.transfer_id') as transfer_id,
+      json_extract(item.value, '$.reason') as reason from json_each(${JSON.stringify(payload)}) as item)
+    update imported_entries set status = 'transfer', transfer_id = i.transfer_id, category_id = null, categorized_by = 'ai',
+      ai_reason = i.reason, ai_suggestion = null, updated_at = ${Date.now()}
+    from instructions i
+    where imported_entries.id = i.id and imported_entries.status = 'pending'
+      and (select count(*) from imported_entries as e2 join instructions as i2 on i2.id = e2.id
+        where i2.transfer_id = i.transfer_id and e2.status = 'pending') = 2
+    returning imported_entries.id`);
+  return result.length / 2;
 }
 
 /**
@@ -188,7 +233,7 @@ async function linkExactTransfers(entryIds?: string[]) {
 async function pairFiledTransfers() {
   const db = getDb(), e = importedEntries;
   // A bank transfer you filed or unlinked yourself (Bank activity) is left alone: re-pairing it would undo your decision.
-  const filed = await db.select().from(e).where(and(eq(e.status, "transfer"), isNull(e.transferId), sql`not (${e.categorizedBy} is not distinct from 'manual' and ${e.provider} in ('wise', 'maribank', 'gotyme'))`)).orderBy(desc(e.occurredOn)).limit(500);
+  const filed = await db.select().from(e).where(and(eq(e.status, "transfer"), isNull(e.transferId), sql`not (${e.categorizedBy} is 'manual' and ${e.provider} in ('wise', 'maribank', 'gotyme'))`)).orderBy(desc(e.occurredOn)).limit(500);
   const asPending = filed.map((row) => ({ ...row, status: "pending" as const }));
   // Same narrow matching as pending suggestions: exact opposite amounts, same currency, within 7 days, plus Wise conversions.
   const sameCurrency = transferSuggestions(asPending);
@@ -196,13 +241,16 @@ async function pairFiledTransfers() {
   const pairs = [...sameCurrency, ...conversionPairs(asPending).filter(([a, b]) => !pairedIds.has(a.id) && !pairedIds.has(b.id))];
   if (!pairs.length) return 0;
   const payload = pairs.flatMap(([a, b]) => { const transferId = crypto.randomUUID(); return [{ id: a.id, transfer_id: transferId }, { id: b.id, transfer_id: transferId }]; });
-  const result = await db.execute(sql`
-    with pairs as (select * from jsonb_to_recordset(${JSON.stringify(payload)}::jsonb) as x(id uuid, transfer_id uuid)),
-    locked as materialized (select e.id, e.status, e.transfer_id as current, p.transfer_id from imported_entries e join pairs p on p.id = e.id order by e.id for update of e),
-    complete as (select transfer_id from locked group by transfer_id having count(*) filter (where status = 'transfer' and current is null) = 2)
-    update imported_entries e set transfer_id = l.transfer_id, updated_at = now()
-    from locked l where e.id = l.id and l.transfer_id in (select transfer_id from complete) returning e.id`);
-  return result.rows.length / 2;
+  const result = await db.all<{ id: string }>(sql`
+    with instructions as (select json_extract(item.value, '$.id') as id, json_extract(item.value, '$.transfer_id') as transfer_id
+      from json_each(${JSON.stringify(payload)}) as item)
+    update imported_entries set transfer_id = i.transfer_id, updated_at = ${Date.now()}
+    from instructions i
+    where imported_entries.id = i.id and imported_entries.status = 'transfer' and imported_entries.transfer_id is null
+      and (select count(*) from imported_entries as e2 join instructions as i2 on i2.id = e2.id
+        where i2.transfer_id = i.transfer_id and e2.status = 'transfer' and e2.transfer_id is null) = 2
+    returning imported_entries.id`);
+  return result.length / 2;
 }
 
 /**
@@ -265,61 +313,44 @@ async function applyDecisions(decisions: AiDecision[]) {
   const moves = decisions.flatMap((d) => d.decision === "post" ? [] : [{ id: d.id, status: STATUS_FOR[d.decision], reason: d.reason }]);
   const counts = { posted: 0, duplicates: 0, held: 0, transfers: 0, investment: 0, ignored: 0, stale: 0 };
   if (posts.length) {
-    const entries = await db.select({ id: importedEntries.id, currency: importedEntries.currency, occurredOn: importedEntries.occurredOn })
-      .from(importedEntries).where(inArray(importedEntries.id, posts.map((d) => d.id)));
+    const entries = await db.select({ id: importedEntries.id, currency: importedEntries.currency, occurredOn: importedEntries.occurredOn,
+      rawAmount: sql<string>`${importedEntries.amount}` })
+      .from(importedEntries).where(sql`${importedEntries.id} in (select value from json_each(${JSON.stringify(posts.map((d) => d.id))}))`);
     // Each entry converts at its own date's rate; entries without one stay pending and are asked again later.
     const rateOf = await postingRates(entries);
-    const payload = posts.map((d) => ({ id: d.id, category_id: d.categoryId, reason: d.reason }));
-    const rates = entries.map((e) => ({ id: e.id, rate: rateOf(e) }));
-    const result = await db.execute(sql`
-      with instructions as (select * from jsonb_to_recordset(${JSON.stringify(payload)}::jsonb) as x(id uuid, category_id integer, reason text)),
-      rates as (select * from jsonb_to_recordset(${JSON.stringify(rates)}::jsonb) as r(id uuid, rate numeric)),
-      source as materialized (
-        select e.*, i.category_id as target_category, i.reason, r.rate from imported_entries e
+    const amounts = new Map(entries.map((e) => [e.id, postingAmounts(e.rawAmount, rateOf(e))]));
+    const payload = posts.map((d) => ({ id: d.id, category_id: d.categoryId, reason: d.reason, ...amounts.get(d.id) }));
+    const instructions = sql`instructions as (select json_extract(item.value, '$.id') as id,
+        cast(json_extract(item.value, '$.category_id') as integer) as category_id, json_extract(item.value, '$.reason') as reason,
+        json_extract(item.value, '$.postAmount') as post_amount, json_extract(item.value, '$.converted') as converted
+      from json_each(${JSON.stringify(payload)}) as item)`;
+    const source = sql`source as materialized (
+        select e.*, i.category_id as target_category, i.reason, i.post_amount, i.converted from imported_entries e
         join instructions i on e.id = i.id
-        join categories c on c.id = i.category_id and not c.archived and c.kind::text = case when e.amount > 0 then 'income' else 'expense' end
-        left join rates r on r.id = e.id
-        where e.status = 'pending' order by e.id for update of e
-      ), ${twinCtes}, posted as (
-        insert into cash_flows (id, kind, occurred_on, amount, currency, amount_php, category_id, description, account, notes)
-        select s.id, (case when s.amount > 0 then 'income' else 'expense' end)::cash_flow_kind,
-          s.occurred_on, round(abs(s.amount), 2), s.currency, round(abs(s.amount) * s.rate, 2), s.target_category,
-          s.description, upper(s.provider), 'Categorized by AI: ' || s.reason
-        from source s where s.rate > 0
-          and round(abs(s.amount) * s.rate, 2) < 1000000000000
-          -- Only an entry the person logged (by hand or from a schedule) is a twin, and only for one import.
-          and not exists (select 1 from twins t where t.id = s.id and t.twin_id is not null)
-        on conflict do nothing returning id
-      ), outcome as (
-        -- Priced but not posted means the same amount is already logged that day (a recurring or manual entry).
-        select s.id, s.target_category, s.reason, t.twin_id, case when exists(select 1 from posted p where p.id = s.id) then 'posted'
-          when s.rate > 0 then 'ignored' else 'pending' end as status from source s left join twins t on t.id = s.id
-      ), updated as (
-        update imported_entries e set category_id = case when o.status = 'ignored' then null else o.target_category end, categorized_by = 'ai',
-          ai_reason = case when o.status = 'ignored' then 'Already in Transactions: ' || o.reason else o.reason end,
-          twin_cash_flow_id = case when o.status = 'ignored' then o.twin_id else null end,
-          ai_suggestion = null, status = o.status, updated_at = now()
-        from outcome o where e.id = o.id returning e.status
-      ) select count(*) filter (where status = 'posted')::int as posted, count(*) filter (where status = 'ignored')::int as duplicates,
-        count(*) filter (where status = 'pending')::int as held from updated`);
-    counts.posted = Number(result.rows[0]?.posted ?? 0);
-    counts.duplicates = Number(result.rows[0]?.duplicates ?? 0);
-    counts.held = Number(result.rows[0]?.held ?? 0);
-    counts.stale += posts.length - counts.posted - counts.duplicates - counts.held;
+        join categories c on c.id = i.category_id and c.archived = 0 and c.kind = case when cast(e.amount as numeric) > 0 then 'income' else 'expense' end
+        where e.status = 'pending' order by e.id)`;
+    const updated = await postMatchedEntries(sql`${instructions}, ${source}`, payload.map((r) => r.id), "ai");
+    for (const row of updated) {
+      if (row.status === "posted") counts.posted++;
+      else if (row.status === "ignored") counts.duplicates++;
+      else if (row.status === "pending") counts.held++;
+    }
+    counts.stale += posts.length - updated.length;
   }
   if (moves.length) {
-    const result = await db.execute(sql`
-      with instructions as (select * from jsonb_to_recordset(${JSON.stringify(moves)}::jsonb) as x(id uuid, status text, reason text))
-      update imported_entries e set status = i.status, category_id = null, categorized_by = 'ai', ai_reason = i.reason, ai_suggestion = null, updated_at = now()
-      from instructions i where e.id = i.id and e.status = 'pending'
-        and (i.status <> 'transfer' or e.kind in ('payment', 'transfer', 'other'))
-      returning e.status`);
-    for (const row of result.rows) {
+    const result = await db.all<{ status: string }>(sql`
+      with instructions as (select json_extract(item.value, '$.id') as id, json_extract(item.value, '$.status') as status,
+        json_extract(item.value, '$.reason') as reason from json_each(${JSON.stringify(moves)}) as item)
+      update imported_entries set status = i.status, category_id = null, categorized_by = 'ai', ai_reason = i.reason, ai_suggestion = null, updated_at = ${Date.now()}
+      from instructions i where imported_entries.id = i.id and imported_entries.status = 'pending'
+        and (i.status <> 'transfer' or imported_entries.kind in ('payment', 'transfer', 'other'))
+      returning imported_entries.status`);
+    for (const row of result) {
       if (row.status === "transfer") counts.transfers++;
       else if (row.status === "reviewed") counts.investment++;
       else counts.ignored++;
     }
-    counts.stale += moves.length - result.rows.length;
+    counts.stale += moves.length - result.length;
   }
   return counts;
 }

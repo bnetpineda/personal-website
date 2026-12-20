@@ -1,6 +1,6 @@
 "use server";
 
-import { and, count, eq, inArray } from "drizzle-orm";
+import { and, count, eq, sql } from "drizzle-orm";
 import { requireAdmin } from "@/lib/auth/session";
 import { getDb } from "@/lib/db";
 import { pgCode } from "@/lib/db/errors";
@@ -111,7 +111,8 @@ export async function updateMonthBudgets(_prev: FormState, formData: FormData): 
     ...set.filter((s) => expense.has(s.categoryId)).map((s) =>
       db.insert(categoryBudgets).values({ categoryId: s.categoryId, month, amount: s.amount })
         .onConflictDoUpdate({ target: [categoryBudgets.categoryId, categoryBudgets.month], set: { amount: s.amount, updatedAt: new Date() } })),
-    ...(cleared.length ? [db.delete(categoryBudgets).where(and(eq(categoryBudgets.month, month), inArray(categoryBudgets.categoryId, cleared)))] : []),
+    // json_each keeps this to one bind however many budgets were cleared (D1 allows 100 per statement).
+    ...(cleared.length ? [db.delete(categoryBudgets).where(and(eq(categoryBudgets.month, month), sql`${categoryBudgets.categoryId} in (select value from json_each(${JSON.stringify(cleared)}))`))] : []),
   ];
   if (writes.length === 0) return { ok: true, message: "No changes." };
   const [first, ...rest] = writes;

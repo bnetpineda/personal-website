@@ -1,13 +1,16 @@
 import { expect, mock, test } from "bun:test";
 import { and, eq, inArray } from "drizzle-orm";
+import { ensureTestD1, financeDbTestsEnabled } from "@/tests/test-d1";
 mock.module("server-only", () => ({}));
+if (financeDbTestsEnabled) await ensureTestD1();
 const { getDb } = await import("@/lib/db");
 const { teachPayeeNow, undoAutoTaught } = await import("./teach-service");
 import { autoTaughtPayees, cashFlows, categories, categoryRules, importedEntries } from "@/lib/db/schema";
 
-// Opt-in against the development DB. Every row uses its own account key, payee and category, and cleanup
-// removes only those. No provider credentials or live APIs are used.
-const dbTest = test.skipIf(process.env.FINANCE_DB_TESTS !== "1");
+// Opt-in against the throwaway local D1 only (tests/test-d1.ts, no seed rows). Every row uses its
+// own account key, payee and category, and cleanup removes only those. No provider credentials
+// or live APIs are used.
+const dbTest = test.skipIf(!financeDbTestsEnabled);
 
 /** Letters only: payee keys drop digits, so a uuid would collide with other test payees. */
 const letters = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => String.fromCharCode(97 + (b % 26))).join("");

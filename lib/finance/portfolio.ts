@@ -1,5 +1,6 @@
 import "server-only";
-import { and, eq, isNull, like, lte, ne, not, or, sql } from "drizzle-orm";
+import { and, eq, isNull, lte, ne, or, sql } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { getDb } from "@/lib/db";
 import { accountConnections, importedEntries, investmentSyncs, portfolioSnapshots } from "@/lib/db/schema";
 import { round2, type FxTable } from "./calc";
@@ -27,7 +28,7 @@ export async function loadBinanceHoldingCosts(snapshot: ConnectionSnapshot | nul
     // Only which coins had rewards, transfers or non-trade fees matters, not every daily Earn reward row.
     db.selectDistinct({ currency: e.currency }).from(e).where(and(eq(e.provider, "binance"), eq(e.accountKey, accountKey),
       isNull(e.trade), ne(e.status, "ignored"), lte(e.occurredOn, snapshot.asOf.slice(0, 10)),
-      or(ne(e.kind, "fee"), not(like(e.externalId, "spot:%"))))),
+      or(ne(e.kind, "fee"), sql`substr(${e.externalId}, 1, 5) <> 'spot:'`))),
     db.select({ accountKey: investmentSyncs.accountKey, scope: investmentSyncs.scope, completedAt: investmentSyncs.completedAt,
       lastSyncedAt: investmentSyncs.lastSyncedAt, error: investmentSyncs.error }).from(investmentSyncs).where(eq(investmentSyncs.accountKey, accountKey)),
   ]);
@@ -66,16 +67,24 @@ export function changedPortfolioRows(rows: readonly PortfolioRow[], saved: reado
 /** Balance rows replace whatever their day held before, an IBKR NAV fill included. */
 export async function savePortfolioRows(rows: PortfolioRow[]): Promise<void> {
   if (!rows.length) return;
-  await getDb().insert(portfolioSnapshots).values(rows).onConflictDoUpdate({
-    target: [portfolioSnapshots.provider, portfolioSnapshots.snapshotDate],
-    set: {
-      valueUsd: sql`excluded.value_usd`,
-      costUsd: sql`excluded.cost_usd`,
-      pnlUsd: sql`excluded.pnl_usd`,
-      source: sql`excluded.source`,
-      updatedAt: sql`excluded.updated_at`,
-    },
-  });
+  const db = getDb();
+  // 12 rows x 7 columns stays under D1's 100 bound parameters per statement; all chunks
+  // share one transactional batch.
+  const statements: BatchItem<"sqlite">[] = [];
+  for (let i = 0; i < rows.length; i += 12) {
+    statements.push(db.insert(portfolioSnapshots).values(rows.slice(i, i + 12)).onConflictDoUpdate({
+      target: [portfolioSnapshots.provider, portfolioSnapshots.snapshotDate],
+      set: {
+        valueUsd: sql`excluded.value_usd`,
+        costUsd: sql`excluded.cost_usd`,
+        pnlUsd: sql`excluded.pnl_usd`,
+        source: sql`excluded.source`,
+        updatedAt: sql`excluded.updated_at`,
+      },
+    }));
+  }
+  const [first, ...rest] = statements;
+  await db.batch([first!, ...rest]);
 }
 
 /** Records every connected account's saved balances (not only those counted in net worth). */
@@ -107,9 +116,17 @@ export async function saveNav(provider: SyncProvider, points: readonly NavPoint[
   if (!points.length) return 0;
   const days = navTotals(points, await loadFxTable());
   if (!days.length) return 0;
-  const added = await getDb().insert(portfolioSnapshots)
-    .values(days.map((d) => ({ provider, snapshotDate: d.date, valueUsd: round2(d.valueUsd), source: "nav" as const })))
-    .onConflictDoNothing()
-    .returning({ date: portfolioSnapshots.snapshotDate });
-  return added.length;
+  const db = getDb();
+  const values = days.map((d) => ({ provider, snapshotDate: d.date, valueUsd: round2(d.valueUsd), source: "nav" as const }));
+  // 20 rows x 4 columns stays under D1's 100 bound parameters per statement; one batch for all.
+  const statements = [];
+  for (let i = 0; i < values.length; i += 20) {
+    statements.push(db.insert(portfolioSnapshots)
+      .values(values.slice(i, i + 20))
+      .onConflictDoNothing()
+      .returning({ date: portfolioSnapshots.snapshotDate }));
+  }
+  const [first, ...rest] = statements;
+  const results = await db.batch([first, ...rest]);
+  return results.reduce((n, rows) => n + rows.length, 0);
 }

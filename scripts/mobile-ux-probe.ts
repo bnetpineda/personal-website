@@ -1,5 +1,5 @@
 import { chromium, type BrowserContext, type Locator, type Page } from "playwright-core";
-import { neon } from "@neondatabase/serverless";
+import { getPlatformProxy } from "wrangler";
 import { SignJWT } from "jose";
 import { DEVICE, MOBILE_PAGES, mobileSourceHash, type MobileMeasurement, type MobilePage, type MobileTask, type PhonePage, type SheetMetrics } from "./mobile-ux";
 
@@ -39,11 +39,19 @@ if (ONLY) for (const id of ONLY) if (!(id in MOBILE_PAGES)) throw new Error(`Unk
 async function sessionToken() {
   if (process.env.ADMIN_SESSION_TOKEN) return process.env.ADMIN_SESSION_TOKEN.trim();
   const secret = process.env.ADMIN_SESSION_SECRET?.trim();
-  const url = process.env.DATABASE_URL?.trim();
-  if (!secret || !url) throw new Error("Set ADMIN_SESSION_TOKEN, or run with --env-file=.env.local so a local session can be signed.");
-  const rows = (await neon(url)`select session_epoch from admin_state where id = 1`) as { session_epoch: number }[];
+  if (!secret || !["127.0.0.1", "localhost", "[::1]"].includes(new URL(BASE).hostname)) {
+    throw new Error("Set ADMIN_SESSION_TOKEN, or use --env-file=.env.local with a local server.");
+  }
+  const proxy = await getPlatformProxy<CloudflareEnv>({ remoteBindings: false, envFiles: [] });
+  let epoch: number | null;
+  try {
+    epoch = await proxy.env.FINANCE_DB.prepare("select session_epoch from admin_state where id = 1")
+      .first<number>("session_epoch");
+  } finally {
+    await proxy.dispose();
+  }
   const now = Math.floor(Date.now() / 1000);
-  return new SignJWT({ role: "admin", epoch: rows[0]?.session_epoch ?? 0, auth_time: now })
+  return new SignJWT({ role: "admin", epoch: epoch ?? 0, auth_time: now })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject("admin")
     .setIssuedAt(now)

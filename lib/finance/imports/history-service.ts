@@ -1,7 +1,7 @@
 import "server-only";
 import { and, asc, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { z } from "zod";
-import { getDb } from "@/lib/db";
+import { d1Batch, getDb } from "@/lib/db";
 import { accountConnections, investmentSyncs } from "@/lib/db/schema";
 import { env } from "@/lib/env";
 import { openCredentials } from "../connections/crypto";
@@ -10,7 +10,7 @@ import { binanceReader, defaultIO, type ProviderIO } from "../connections/provid
 import { ConnectionError, type ConnectionSnapshot, type Credentials } from "../connections/types";
 import { identifier } from "./provider-parsers";
 import { fetchHistory } from "./providers";
-import { ingestQuery } from "./service";
+import { prepareIngest } from "./service";
 import { pairSchema, parseSpotPage } from "./spot";
 import { readSpotFifo } from "./spot-fifo";
 import { ImportError } from "./types";
@@ -75,19 +75,21 @@ export async function startHeldSpotHistory(io: ProviderIO = defaultIO, loadConne
 
 async function saveHistoryStreams(values: { accountKey: string; scope: string; fromDate: string; toDate: string; cursor: string }[], encryptedCredentials: string) {
   // Upserting an earlier activity start rewinds that stream safely; immutable source IDs deduplicate it.
-  const saved = await getDb().execute(sql`with current_connection as materialized (
-    select provider from account_connections where provider = 'binance' and enabled and encrypted_credentials = ${encryptedCredentials} for update
-  ), incoming as (select * from jsonb_to_recordset(${JSON.stringify(values.map((v) => ({ account_key: v.accountKey, scope: v.scope, from_date: v.fromDate, to_date: v.toDate, cursor: v.cursor })))}::jsonb)
-    as x(account_key text, scope text, from_date date, to_date date, cursor text))
+  const payload = JSON.stringify(values.map((v) => ({ account_key: v.accountKey, scope: v.scope, from_date: v.fromDate, to_date: v.toDate, cursor: v.cursor })));
+  const saved = await getDb().all<{ id: string; scope: string }>(sql`with current_connection as materialized (
+    select provider from account_connections where provider = 'binance' and enabled = 1 and encrypted_credentials = ${encryptedCredentials}
+  ), incoming as (select json_extract(item.value, '$.account_key') as account_key, json_extract(item.value, '$.scope') as scope,
+      json_extract(item.value, '$.from_date') as from_date, json_extract(item.value, '$.to_date') as to_date,
+      json_extract(item.value, '$.cursor') as cursor from json_each(${payload}) as item)
     insert into investment_syncs (account_key, scope, from_date, to_date, cursor)
     select account_key, scope, from_date, to_date, cursor from incoming where exists(select 1 from current_connection)
     on conflict (account_key, scope) do update set
       cursor = case when excluded.from_date < investment_syncs.from_date then excluded.cursor else investment_syncs.cursor end,
       completed_at = case when excluded.from_date < investment_syncs.from_date or excluded.to_date > investment_syncs.to_date then null else investment_syncs.completed_at end,
-      from_date = least(excluded.from_date, investment_syncs.from_date), to_date = greatest(excluded.to_date, investment_syncs.to_date),
-      enabled = true, error = null, lease = null, lease_expires_at = null, updated_at = now() returning id, scope`);
-  if (!saved.rows.length) throw new ImportError("The connection changed while configuring history. Retry with the current account.");
-  return saved.rows.map((r) => ({ id: String(r.id), scope: String(r.scope), enabled: true }));
+      from_date = min(excluded.from_date, investment_syncs.from_date), to_date = max(excluded.to_date, investment_syncs.to_date),
+      enabled = 1, error = null, lease = null, lease_expires_at = null, updated_at = ${Date.now()} returning id, scope`);
+  if (!saved.length) throw new ImportError("The connection changed while configuring history. Retry with the current account.");
+  return saved.map((r) => ({ id: String(r.id), scope: String(r.scope), enabled: true }));
 }
 
 export async function advanceHistory(id: string, io: ProviderIO = defaultIO, loadConnection: () => Promise<HistoryConnection> = connection) {
@@ -115,16 +117,19 @@ export async function advanceHistory(id: string, io: ProviderIO = defaultIO, loa
       entries = result.entries; cursor = result.cursor; complete = result.complete;
     }
     const guard = sql`select j.id from investment_syncs j join account_connections c on c.provider = 'binance'
-      where j.id = ${id}::uuid and j.lease = ${lease}::uuid and j.enabled and c.enabled and c.encrypted_credentials = ${row.encryptedCredentials} for update of j, c`;
-    const [saved, updated] = await db.batch([
-      db.execute(ingestQuery(entries, guard)),
-      db.execute(sql`update investment_syncs set cursor = ${cursor}, completed_at = ${complete ? new Date().toISOString() : null}::timestamptz,
-        last_synced_at = now(), error = null, lease = null, lease_expires_at = null, updated_at = now()
-        where id = ${id}::uuid and lease = ${lease}::uuid and enabled and exists(select 1 from account_connections where provider = 'binance' and enabled and encrypted_credentials = ${row.encryptedCredentials}) returning id`),
-    ]);
-    if (!saved.rows[0]?.active || !updated.rows.length) throw new ImportError("The connection or import changed. Retry from the saved cursor.");
+      where j.id = ${id} and j.lease = ${lease} and j.enabled = 1 and c.enabled = 1 and c.encrypted_credentials = ${row.encryptedCredentials}`;
+    const savedAt = Date.now();
+    // Entries and cursor move in one batch transaction; if the guard no longer holds, the cursor
+    // update (the last statement) returns no row and nothing is committed past it.
+    const results = await d1Batch([...prepareIngest(entries, guard).queries,
+      sql`update investment_syncs set cursor = ${cursor}, completed_at = ${complete ? savedAt : null},
+        last_synced_at = ${savedAt}, error = null, lease = null, lease_expires_at = null, updated_at = ${savedAt}
+        where id in (${guard}) returning id`]);
+    const updated = results.at(-1) ?? [];
+    if (!updated.length) throw new ImportError("The connection or import changed. Retry from the saved cursor.");
+    const inserted = results.slice(0, -1).reduce((n, rows) => n + rows.length, 0);
     // The FIFO cache rebuilds lazily when its fingerprint changes; the daily job warms it once after all pages.
-    return { ok: true, message: `Saved ${Number(saved.rows[0].inserted)} new history entries.${complete ? " This stream is caught up to the available data." : " More history is ready to import."}`, more: !complete };
+    return { ok: true, message: `Saved ${inserted} new history entries.${complete ? " This stream is caught up to the available data." : " More history is ready to import."}`, more: !complete };
   } catch (error) {
     const message = error instanceof ImportError || error instanceof ConnectionError ? error.message : "History import failed. Check provider access and report data, then retry. Saved progress was kept.";
     await db.update(investmentSyncs).set({ error: message, lease: null, leaseExpiresAt: null }).where(owns);

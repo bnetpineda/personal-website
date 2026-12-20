@@ -3,6 +3,7 @@ import { cache } from "react";
 import { and, eq, gte, lt, min, sql } from "drizzle-orm";
 import { requireAdmin } from "@/lib/auth/session";
 import { getDb } from "@/lib/db";
+import { totalAmountPhp } from "@/lib/db/money";
 import { accountConnections, cashFlows, categories, categoryBudgets, importedEntries, notificationDismissals, recurringCashFlows } from "@/lib/db/schema";
 import { monthBudget } from "./calc";
 import { statementCoverage } from "./imports/coverage";
@@ -24,10 +25,10 @@ export const getNotifications = cache(async function getNotifications() {
       provider: accountConnections.provider, enabled: accountConnections.enabled, lastSyncedAt: accountConnections.lastSyncedAt, lastAttemptAt: accountConnections.lastAttemptAt,
       error: accountConnections.error, credentialsExpireOn: accountConnections.credentialsExpireOn,
       historySyncedAt: accountConnections.historySyncedAt, historyError: accountConnections.historyError,
-      asOf: sql<string | null>`${accountConnections.snapshot}->>'asOf'`,
+      asOf: sql<string | null>`json_extract(${accountConnections.snapshot}, '$.asOf')`,
     }).from(accountConnections),
     db.select({ id: categories.id, name: categories.name, budget: categories.monthlyBudget,
-      spent: sql<number>`coalesce(sum(${cashFlows.amountPhp}), 0)`.mapWith(Number) }).from(categories)
+      spent: totalAmountPhp }).from(categories)
       .leftJoin(cashFlows, and(eq(cashFlows.categoryId, categories.id), eq(cashFlows.kind, "expense"), gte(cashFlows.occurredOn, start), lt(cashFlows.occurredOn, end)))
       // Every expense category: a month's own budget can apply where there's no default.
       .where(and(eq(categories.archived, false), eq(categories.kind, "expense")))
@@ -36,7 +37,7 @@ export const getNotifications = cache(async function getNotifications() {
       .from(recurringCashFlows).where(and(eq(recurringCashFlows.paused, false), eq(recurringCashFlows.kind, "expense"))),
     db.select({ key: notificationDismissals.key }).from(notificationDismissals),
     env.aiGatewayApiKey() ? db.select({ waiting: sql<number>`count(*)`.mapWith(Number), oldest: min(e.occurredOn) }).from(e)
-      .where(and(eq(e.status, "pending"), lt(e.createdAt, sql`now() - interval '1 day'`))).then(([row]) => row?.oldest ? { waiting: row.waiting, oldest: row.oldest } : null)
+      .where(and(eq(e.status, "pending"), lt(e.createdAt, new Date(Date.now() - 24 * 60 * 60 * 1000)))).then(([row]) => row?.oldest ? { waiting: row.waiting, oldest: row.oldest } : null)
       : Promise.resolve(null),
     loadStatementMonths(),
     db.select({ categoryId: categoryBudgets.categoryId, amount: categoryBudgets.amount }).from(categoryBudgets).where(eq(categoryBudgets.month, month)),

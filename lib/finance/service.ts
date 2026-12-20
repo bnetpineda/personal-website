@@ -1,5 +1,6 @@
 import "server-only";
-import { and, eq, gte, inArray, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import { and, eq, gte, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { getDb } from "@/lib/db";
 import { accountConnections, cashFlows, fxRateHistory, fxRates, holdings, liabilities, netWorthSnapshots, recurringCashFlows, statementBalances } from "@/lib/db/schema";
 import { includedPositions } from "./connections/types";
@@ -90,7 +91,8 @@ export async function phpRatesOn(wanted: readonly WantedRate[], today: string = 
       const db = getDb();
       const currencies = [...new Set(pairs.map((p) => p.currency))];
       const days = pairs.map((p) => p.on).sort();
-      const load = () => db.select({ currency: fxRateHistory.currency, on: fxRateHistory.on, rate: fxRateHistory.rateToPhp }).from(fxRateHistory).where(and(inArray(fxRateHistory.currency, currencies),
+      // One bound parameter for the whole currency list (json_each), whatever its size.
+      const load = () => db.select({ currency: fxRateHistory.currency, on: fxRateHistory.on, rate: fxRateHistory.rateToPhp }).from(fxRateHistory).where(and(sql`${fxRateHistory.currency} in (select value from json_each(${JSON.stringify(currencies)}))`,
         gte(fxRateHistory.on, addDays(days[0], -LOOKBACK_DAYS)), lte(fxRateHistory.on, days[days.length - 1])));
       let history = await load();
       const ranges = missingRanges(pairs, history);
@@ -98,8 +100,9 @@ export async function phpRatesOn(wanted: readonly WantedRate[], today: string = 
         const fetched = await Promise.allSettled([...ranges].map(async ([currency, { from, to }]) =>
           (await fetchFxRates(currency, from, to)).map((r) => ({ currency, on: r.on, rateToPhp: r.rate }))));
         const rows = fetched.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
-        for (let i = 0; i < rows.length; i += 1000) {
-          await db.insert(fxRateHistory).values(rows.slice(i, i + 1000)).onConflictDoUpdate({
+        // 25 rows x 3 columns stays under D1's 100 bound parameters per statement.
+        for (let i = 0; i < rows.length; i += 25) {
+          await db.insert(fxRateHistory).values(rows.slice(i, i + 25)).onConflictDoUpdate({
             target: [fxRateHistory.currency, fxRateHistory.on], set: { rateToPhp: sql`excluded.rate_to_php` } });
         }
         if (rows.length) history = await load();
@@ -224,7 +227,8 @@ export function moveRecurringCursor(row: { id: string; nextOn: string | null; ha
   const t = recurringCashFlows;
   return getDb().update(t).set(next).where(and(eq(t.id, row.id),
     row.nextOn == null ? isNull(t.nextOn) : eq(t.nextOn, row.nextOn),
-    sql`array_to_string(${t.handledOn}, ',') = ${row.handledOn.join(",")}`));
+    // handled_on is stored as JSON text: compare the parsed JSON, not a joined string.
+    sql`json(${t.handledOn}) = json(${JSON.stringify(row.handledOn)})`));
 }
 
 async function postDueRecurringOnce(today: string): Promise<RecurringRunSummary & { more: boolean }> {
@@ -279,10 +283,18 @@ async function postDueRecurringOnce(today: string): Promise<RecurringRunSummary 
     await db.batch([first, ...rest]);
     return { posted: 0, failed, more };
   }
-  // One atomic batch: entries (duplicates skipped) + cursor moves.
-  const insert = db.insert(cashFlows).values(entries).onConflictDoNothing().returning({ id: cashFlows.id });
-  const [inserted] = await db.batch([insert, ...cursors]);
-  return { posted: inserted.length, failed, more };
+  // One atomic batch: entries (duplicates skipped) + cursor moves. Entries go in chunks of
+  // 7 rows (11 columns plus the generated id each, under D1's 100 bound parameters per
+  // statement); every chunk is a separate statement in the same transactional batch, so the
+  // run stays all-or-nothing.
+  const insertStatements: BatchItem<"sqlite">[] = [];
+  for (let i = 0; i < entries.length; i += 7) {
+    insertStatements.push(db.insert(cashFlows).values(entries.slice(i, i + 7)).onConflictDoNothing().returning({ id: cashFlows.id }));
+  }
+  const statements: BatchItem<"sqlite">[] = [...insertStatements, ...cursors];
+  const results = (await db.batch(statements as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]])) as unknown as unknown[];
+  const posted = (results.slice(0, insertStatements.length) as { length: number }[]).reduce((n, r) => n + r.length, 0);
+  return { posted, failed, more };
 }
 
 /** For after(): posting failures must never break a request. */

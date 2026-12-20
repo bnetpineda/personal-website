@@ -1,14 +1,17 @@
 import { expect, mock, test } from "bun:test";
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { ensureTestD1, financeDbTestsEnabled } from "@/tests/test-d1";
 mock.module("server-only", () => ({}));
+if (financeDbTestsEnabled) await ensureTestD1();
 const { getDb } = await import("@/lib/db");
 const { ingestEntries, applyCategoryRules, twinCtes } = await import("./service");
 import { cashFlows, categories, categoryRules, importedEntries } from "@/lib/db/schema";
 import type { ImportEntry } from "./types";
 
-// Explicitly opt in against the configured development DB. All records have an isolated account key,
-// and cleanup targets only IDs created by this test. No provider credentials or live APIs are used.
-const dbTest = test.skipIf(process.env.FINANCE_DB_TESTS !== "1");
+// Explicitly opt in against the throwaway local D1 only (tests/test-d1.ts). All records have an
+// isolated account key, and cleanup targets only IDs created by this test. No provider credentials
+// or live APIs are used.
+const dbTest = test.skipIf(!financeDbTestsEnabled);
 
 const entry = (scope: string, externalId: string, occurredOn: string, amount: number): ImportEntry =>
   ({ provider: "wise", accountKey: scope, externalId, occurredOn, kind: "payment", amount, currency: "PHP", description: scope, realizedPnl: null });
@@ -40,17 +43,22 @@ dbTest("atomic imports and rule posting withstand concurrent retries", async () 
     const ids = stored.map((r) => r.id);
     expect(stored).toHaveLength(3);
 
-    // An identical re-import writes nothing: the rows keep their version.
+    // An identical re-import writes nothing: every stored column of every row stays as it was.
+    // (D1/sqlite has no xmin, so the check is a full-row snapshot through raw SQL, plus the
+    // typed updated_at (epoch-ms) comparison below.)
+    // The D1 driver has no PG-style .execute().rows; db.all() is its raw-SQL row read.
+    const snapshot = async () => db.all<Record<string, unknown>>(sql`select * from imported_entries where account_key = ${scope} order by external_id`);
     const before = new Map(stored.map((r) => [r.id, r.updatedAt.getTime()]));
+    const beforeRows = await snapshot();
+    expect(beforeRows).toHaveLength(3);
     const again = await ingestEntries(entries);
     expect(again).toEqual({ inserted: 0, duplicates: 3 });
-    const xmin = await db.execute(sql`select id, xmin::text as v from imported_entries where account_key = ${scope}`);
     const after = await db.select().from(importedEntries).where(eq(importedEntries.accountKey, scope));
     expect(after.every((r) => before.get(r.id) === r.updatedAt.getTime())).toBe(true);
+    expect(await snapshot()).toEqual(beforeRows);
     const again2 = await ingestEntries(entries);
     expect(again2.duplicates).toBe(3);
-    const xmin2 = await db.execute(sql`select id, xmin::text as v from imported_entries where account_key = ${scope}`);
-    expect(xmin2.rows).toEqual(xmin.rows);
+    expect(await snapshot()).toEqual(beforeRows);
 
     await expect(ingestEntries([{ ...entries[0], amount: -999 }, { ...entries[0], externalId: "NEW" }])).rejects.toThrow("different amounts");
     expect(await db.select().from(importedEntries).where(eq(importedEntries.accountKey, scope))).toHaveLength(3);
@@ -85,9 +93,11 @@ dbTest("one logged entry stands in for one import only", async () => {
     await ingestEntries([entry(scope, "CARD-A", "2001-02-03", -500), entry(scope, "CARD-B", "2001-02-03", -500), entry(scope, "OTHER", "2001-02-03", -75)]);
     const ids = (await db.select({ id: importedEntries.id }).from(importedEntries).where(eq(importedEntries.accountKey, scope))).map((r) => r.id);
 
-    const pairs = await db.execute(sql`with source as (select * from imported_entries where account_key = ${scope} and status = 'pending'), ${twinCtes}
+    const pairs = await db.all<{ external_id: string; twin_id: string | null }>(sql`with source as (
+      select *, printf('%.2f', abs(amount)) as post_amount from imported_entries where account_key = ${scope} and status = 'pending'
+    ), ${twinCtes}
       select i.external_id, t.twin_id from twins t join imported_entries i on i.id = t.id order by i.external_id`);
-    const twinOf = Object.fromEntries(pairs.rows.map((r) => [r.external_id, r.twin_id]));
+    const twinOf = Object.fromEntries(pairs.map((r) => [r.external_id, r.twin_id]));
     expect(twinOf.OTHER).toBeNull();
     expect([twinOf["CARD-A"], twinOf["CARD-B"]].filter((id) => id === loggedId)).toHaveLength(1);
     expect([twinOf["CARD-A"], twinOf["CARD-B"]].filter((id) => id == null)).toHaveLength(1);
@@ -112,5 +122,58 @@ dbTest("one logged entry stands in for one import only", async () => {
     expect(unlinked.twinCashFlowId).toBeNull();
   } finally {
     await cleanup(scope, categoryId, [loggedId]);
+  }
+}, 60_000);
+
+dbTest("an unrelated cash-flow id collision leaves the import pending and the existing record intact", async () => {
+  const db = getDb(), scope = `qa:${crypto.randomUUID()}`;
+  const [category] = await db.insert(categories).values({ name: scope, color: "#112233", kind: "expense" }).returning();
+  try {
+    await ingestEntries([entry(scope, "CARD", "2001-02-03", -1.005)]);
+    const [bank] = await db.select().from(importedEntries).where(eq(importedEntries.accountKey, scope));
+    await db.insert(cashFlows).values({ id: bank.id, kind: "expense", occurredOn: "2001-02-01",
+      categoryId: category.id, amount: 300, amountPhp: 300, description: scope, notes: "Previously logged" });
+    await db.insert(categoryRules).values({ contains: scope, kind: "expense", categoryId: category.id, autoPost: true });
+    expect(await applyCategoryRules([bank.id])).toEqual({ posted: 0, suggested: 1 });
+    const [untouched] = await db.select().from(cashFlows).where(eq(cashFlows.id, bank.id));
+    expect(untouched.notes).toBe("Previously logged");
+    expect(untouched.amount).toBe(300);
+    await db.delete(cashFlows).where(eq(cashFlows.id, bank.id));
+    expect((await applyCategoryRules([bank.id])).posted).toBe(1);
+    const [posted] = await db.select().from(cashFlows).where(eq(cashFlows.id, bank.id));
+    expect(posted.amountPhp).toBe(1.01);
+    expect(posted.notes).toStartWith("Automatically imported;");
+  } finally {
+    await cleanup(scope, category.id);
+  }
+}, 60_000);
+
+dbTest("a late conflict rolls back earlier chunks and a report; a retry saves all entries once", async () => {
+  const { prepareIngest } = await import("./service");
+  const { investmentReports } = await import("@/lib/db/schema");
+  const { d1Batch } = await import("@/lib/db");
+  const db = getDb(), scope = `qa:${crypto.randomUUID()}`;
+  const entries = Array.from({ length: 2600 }, (_, i) => ({
+    ...entry(scope, `payment-${i}`, "2001-03-01", -1.005),
+    description: "₱".repeat(200),
+  }));
+  const { queries, count } = prepareIngest(entries);
+  expect(queries.length).toBeGreaterThan(1);
+  const report = db.insert(investmentReports).values({
+    provider: "ibkr", fileHash: scope, accounts: [scope], fromDate: "2001-03-01", toDate: "2001-03-01", entries: count,
+  });
+  const stored = () => db.select({ id: importedEntries.id }).from(importedEntries).where(eq(importedEntries.accountKey, scope));
+  try {
+    await ingestEntries([{ ...entries[count - 1], amount: -2 }]);
+    await expect(d1Batch([report, ...queries])).rejects.toThrow();
+    expect(await stored()).toHaveLength(1);
+    expect(await db.select().from(investmentReports).where(eq(investmentReports.fileHash, scope))).toHaveLength(0);
+    await db.delete(importedEntries).where(eq(importedEntries.accountKey, scope));
+    const saved = await d1Batch([...queries, report]);
+    expect(saved.slice(0, -1).flat()).toHaveLength(count);
+    expect(await ingestEntries(entries)).toEqual({ inserted: 0, duplicates: count });
+  } finally {
+    await db.delete(importedEntries).where(eq(importedEntries.accountKey, scope));
+    await db.delete(investmentReports).where(eq(investmentReports.fileHash, scope));
   }
 }, 60_000);

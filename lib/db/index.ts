@@ -1,16 +1,41 @@
 import "server-only";
-import { neon, neonConfig } from "@neondatabase/serverless";
-import { drizzle, type NeonHttpDatabase } from "drizzle-orm/neon-http";
-import { env } from "@/lib/env";
+import type { D1Database } from "@cloudflare/workers-types";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
+import type { SQLWrapper } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/d1";
+import { SQLiteAsyncDialect } from "drizzle-orm/sqlite-core";
 import * as schema from "./schema";
-import { timedFetch } from "./timed-fetch";
 
-neonConfig.fetchFunction = timedFetch();
+declare global {
+  interface CloudflareEnv {
+    FINANCE_DB: D1Database;
+  }
+}
 
-let db: NeonHttpDatabase<typeof schema> | undefined;
+/** Acquire the binding in the calling request, never from a previous Worker invocation. */
+function financeBinding() {
+  const { FINANCE_DB } = getCloudflareContext().env;
+  if (!FINANCE_DB) throw new Error("Missing FINANCE_DB binding");
+  return FINANCE_DB;
+}
 
-/** Neon HTTP client, created on first use so builds never need DATABASE_URL. */
 export function getDb() {
-  db ??= drizzle({ client: neon(env.databaseUrl()), schema });
-  return db;
+  return drizzle(financeBinding(), { schema });
+}
+
+const dialect = new SQLiteAsyncDialect();
+
+/**
+ * Atomic batch for parameterized raw SQL, optionally mixed with builders. Drizzle's
+ * db.batch expects prepared builders; db.all(sql`…`) lacks the underlying D1 statement.
+ * Compile the same bound parameters, then return each statement's raw RETURNING rows.
+ */
+export async function d1Batch(queries: readonly SQLWrapper[]) {
+  const db = financeBinding();
+  const statements = queries.map((query) => {
+    const { sql, params } = dialect.sqlToQuery(query.getSQL());
+    return db.prepare(sql).bind(...params);
+  });
+  const results = await db.batch<Record<string, unknown>>(statements);
+  return results.map((result) => result.results);
 }

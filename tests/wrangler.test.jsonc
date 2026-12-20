@@ -1,0 +1,21 @@
+{
+  // Local-only Wrangler config for the finance database tests (tests/test-d1.ts).
+  // It declares exactly one binding, FINANCE_DB, and is only ever loaded with
+  // `persist: false` + `remoteBindings: false` + `envFiles: []`, so the database
+  // is an in-memory Miniflare D1 that vanishes with the test process. The
+  // all-zero database_id is a placeholder for that local namespace — it is not
+  // a real Cloudflare database and is never contacted. The binding name must
+  // match the FINANCE_DB binding `lib/db/index.ts` reads via
+  // `getCloudflareContext().env.FINANCE_DB` (and the production wrangler.jsonc).
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "personal-website-finance-tests",
+  "compatibility_date": "2026-12-17",
+  "compatibility_flags": ["nodejs_compat"],
+  "d1_databases": [
+    {
+      "binding": "FINANCE_DB",
+      "database_name": "personal-website-finance-test",
+      "database_id": "00000000-0000-0000-0000-000000000001"
+    }
+  ]
+}

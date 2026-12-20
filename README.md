@@ -1,6 +1,6 @@
 # personal-website
 
-The personal site of Mark Bennett Pineda and its private finance dashboard. The public page is a short portfolio; under `/admin` there is a password-protected dashboard that keeps finances in a Neon Postgres database through Drizzle. The app is Next.js (App Router) and runs on Cloudflare Workers through [OpenNext](https://opennext.js.org/cloudflare).
+The personal site of Mark Bennett Pineda and its private finance dashboard. The app is Next.js (App Router) and runs on Cloudflare Workers through [OpenNext](https://opennext.js.org/cloudflare). The password-protected `/admin` area uses its own Cloudflare D1 database through Drizzle. Public usage aggregates live in R2.
 
 ## Run it on your computer
 
@@ -9,6 +9,7 @@ You need [Bun](https://bun.com).
 ```sh
 bun install
 # copy .env.example to .env.local and fill in the values; never commit them
+bun run db:migrate           # local D1 only
 bun run dev                  # http://localhost:3000
 ```
 
@@ -16,13 +17,15 @@ bun run dev                  # http://localhost:3000
 
 ```sh
 bun test
+FINANCE_DB_TESTS=1 bun test lib/finance lib/db  # disposable D1, no production credentials
+python3 -IB scripts/finance-transfer.test.py   # synthetic source and local schema
 bun run typecheck
 bun run lint
 ```
 
 ## Settings
 
-Locally, settings live in `.env.local`. On the live site they are secrets on the Cloudflare Worker. The names are in `.env.example`: `DATABASE_URL`, `ADMIN_PASSWORD_HASH`, `ADMIN_SESSION_SECRET`, `CREDENTIALS_SECRET` (optional), `CRON_SECRET`, `USAGE_SYNC_SECRET`, `COINGECKO_API_KEY`, `AI_GATEWAY_API_KEY`, `AI_CATEGORIZE_MODEL`, `AI_SUMMARY_MODEL`.
+Locally, settings live in `.env.local`. On the live site they are secrets on the Cloudflare Worker. The names are in `.env.example`: `ADMIN_PASSWORD_HASH`, `ADMIN_SESSION_SECRET`, `CREDENTIALS_SECRET` (optional), `CRON_SECRET`, `USAGE_SYNC_SECRET`, `COINGECKO_API_KEY`, `AI_GATEWAY_API_KEY`, `AI_CATEGORIZE_MODEL`, `AI_SUMMARY_MODEL`.
 
 Keep the production values in `.env.live` on your computer. Git ignores that file. `bun run deploy` uploads every value in it as a Worker secret, so changing a live setting is an edit to `.env.live` and one more deploy. The deploy strips secrets from build output before uploading.
 
@@ -33,9 +36,10 @@ The site is one Worker named `personal-website`, built by OpenNext. Static files
 - R2 bucket `personal-website-opennext-cache` for the page cache.
 - Private R2 bucket `personal-website-usage` (`AI_USAGE`), separate from the page cache. The G14 posts validated aggregates to `/api/usage/sync` every five minutes. The homepage and `/api/usage` read them without connecting to the finance database. A fresh deploy can prerender without usage; a successful sync invalidates the page. To test locally, set `USAGE_SYNC_URL=http://127.0.0.1:8791/api/usage/sync` against `bun run preview`. Never point local tests at the production bucket.
 - D1 database `personal-website-opennext-tags` for revalidation tags.
+- Separate D1 `personal-website-finance` (`FINANCE_DB`) for the 25 private tables. The `d1/` directory contains the current migrations. `drizzle/` only describes the old source. Never use the cache database as a finance target.
 - A Durable Object queue for time-based revalidation.
 
-Placement is set to `aws:ap-southeast-1`, next to Neon in Singapore.
+For the first finance cutover, follow [the verified transfer procedure](docs/finance-transfer.md). The rehearsal ID is for local use only. Set the dedicated target's real ID only after comparing the full export with the imported records. Keep the session and credential encryption secrets stable.
 
 Video files (`.webm`, `.mp4`) are the one kind of static file the Worker answers itself. Cloudflare sends a whole file even when a browser asks for part of it, and Safari does not play a video sent that way, so `cloudflare/handlers.ts` sends the part that was asked for.
 
@@ -43,7 +47,7 @@ The Workers paid plan ($5 a month) is required: the free plan allows 10 ms of CP
 
 ```sh
 bun run cf:build    # OpenNext build only (a live build, with secrets stripped from the output)
-bun run preview     # build against .env.local, then the Worker at http://127.0.0.1:8791 with that database
+bun run preview     # use .env.local and local bindings at http://127.0.0.1:8791
 bun run deploy      # live build, then create the D1 tag table, upload the page cache, upload secrets, deploy
 bunx wrangler tail  # live logs
 ```

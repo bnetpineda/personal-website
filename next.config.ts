@@ -1,9 +1,11 @@
 import type { NextConfig } from "next";
+import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 import { fileURLToPath } from "url";
 import { dirname } from "path";
 import { SITE_SECURITY_HEADERS } from "./lib/auth/csp";
 
 const projectRoot = dirname(fileURLToPath(import.meta.url));
+initOpenNextCloudflareForDev({ remoteBindings: false });
 
 const nextConfig: NextConfig = {
   // Cloudflare runs several isolates of the server, and one does not hear what an admin changed through another.
