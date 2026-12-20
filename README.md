@@ -27,11 +27,11 @@ bun run lint
 
 Locally, settings live in `.env.local`. On the live site they are secrets on the Cloudflare Worker. The names are in `.env.example`: `ADMIN_PASSWORD_HASH`, `ADMIN_SESSION_SECRET`, `CREDENTIALS_SECRET` (optional), `CRON_SECRET`, `USAGE_SYNC_SECRET`, `COINGECKO_API_KEY`, `AI_GATEWAY_API_KEY`, `AI_CATEGORIZE_MODEL`, `AI_SUMMARY_MODEL`.
 
-Keep the production values in `.env.live` on your computer. Git ignores that file. `bun run deploy` uploads every value in it as a Worker secret, so changing a live setting is an edit to `.env.live` and one more deploy. The deploy strips secrets from build output before uploading.
+Keep the production application values in `.env.live` on your computer. Git ignores that file. `bun run deploy` uploads nonempty application values as Worker secrets and strips secrets from build output before uploading. Keep deployment and transfer credentials outside the file.
 
 ## Cloudflare Workers
 
-The site is one Worker named `personal-website`, built by OpenNext. Static files are served by Cloudflare's asset handling; everything else runs in the Worker. The Cloudflare resources already exist:
+The site is one Worker named `personal-website`, built by OpenNext. Static files are served by Cloudflare's asset handling; everything else runs in the Worker. The site uses:
 
 - R2 bucket `personal-website-opennext-cache` for the page cache.
 - Private R2 bucket `personal-website-usage` (`AI_USAGE`), separate from the page cache. The G14 posts validated aggregates to `/api/usage/sync` every five minutes. The homepage and `/api/usage` read them without connecting to the finance database. A fresh deploy can prerender without usage; a successful sync invalidates the page. To test locally, set `USAGE_SYNC_URL=http://127.0.0.1:8791/api/usage/sync` against `bun run preview`. Never point local tests at the production bucket.
@@ -52,7 +52,7 @@ bun run deploy      # live build, then create the D1 tag table, upload the page 
 bunx wrangler tail  # live logs
 ```
 
-`bun run deploy` does the build, removes every secret from the output, creates the D1 tag table, uploads the prerendered pages to the R2 cache, uploads the values in `.env.live` as Worker secrets, then deploys the Worker. Running it with `--dry-run` only builds and checks the bundle, without touching D1, R2 or secrets. In CI there is no `.env.live`, so the Worker's existing secrets are left as they are.
+`bun run deploy` builds, checks the output, creates the D1 tag table, uploads the prerendered pages to R2, uploads application secrets, then deploys the Worker. If the Workers/R2 token lacks D1 access, set `CLOUDFLARE_D1_API_TOKEN` in the deployment environment for just the tag-table step. Running with `--dry-run` only builds and checks the bundle, without touching D1, R2 or secrets. In CI there is no `.env.live`, so the Worker's existing secrets are left as they are.
 
 ### Cron
 

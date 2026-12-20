@@ -325,6 +325,22 @@ def main():
         holdings_text = (export_dir / "holdings.jsonl").read_text(encoding="utf-8")
         check(TS in holdings_text, "sub-ms timestamptz original preserved exactly in archive")
 
+        # An unchanged target alone cannot detect a late write on the source.
+        verify_source = ("verify-source", "--export-dir", str(export_dir), "--psql", str(stub),
+                         "--schema-repo", str(REPO))
+        rc, out, err = run(*verify_source)
+        check(rc == 0 and "tables=25 result=PASS" in out, "frozen source matches the export")
+        late = synthetic_rows()
+        late["holdings"][0]["price_updated_at"] = TS.replace("123456", "123457")
+        late["cash_flows"].pop()
+        late["notification_dismissals"].append(srow("notification_dismissals", key=CANARY, dismissed_at=TS2))
+        write_stub(stub, late)
+        rc, out, err = run(*verify_source)
+        check(rc == 1 and "result=FAIL" in out and "table=holdings removed=0 added=0 changed=1" in out
+              and "table=cash_flows removed=1" in out and "table=notification_dismissals removed=0 added=1" in out,
+              "source recheck catches edits within one millisecond, deletes and new keys")
+        write_stub(stub, rows)
+
         # SQL import generation + statement limit.
         sql_out = tmp_root / "import.sql"
         rb_out = tmp_root / "rollback.sql"

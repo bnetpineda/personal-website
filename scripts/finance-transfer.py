@@ -6,7 +6,7 @@ offline SQL/SQLite artifacts. It never connects to Cloudflare, never reads
 .env files, and never wires any live D1 binding or deployment config.
 Apply the generated SQL to a fresh D1 database with the documented
 cutover procedure (see docs/finance-transfer.md), then verify the actual
-target rows with `verify`.
+target rows with `verify` and the frozen source with `verify-source`.
 
 Safety invariants:
   * One read-only REPEATABLE READ PostgreSQL transaction for the catalog of
@@ -1363,19 +1363,43 @@ def cmd_check_schema(args) -> int:
     return 0
 
 
+def read_source_snapshot(args):
+    psql = _resolve_psql(args.psql)
+    env = _child_env(args.dsn_env)
+    validate_catalog(run_psql_catalog(psql, env))
+    return run_psql_export(psql, env, build_export_script())
+
+
+def cmd_verify_source(args) -> int:
+    """Catch late writes without creating another copy of the private bundle."""
+    check_schema_hash(Path(args.schema_repo).resolve())
+    data = load_export(Path(args.export_dir))
+    current, _ = read_source_snapshot(args)
+    ok = True
+    for t in SPECS:
+        # Compare the original text by PK, including the timestamp digits D1 cannot store.
+        before = {_pk_key(t, row): row for row in data.rows[t.name]}
+        after = {_pk_key(t, row): row for row in current[t.name]}
+        removed = len(before.keys() - after.keys())
+        added = len(after.keys() - before.keys())
+        changed = sum(before[k] != after[k] for k in before.keys() & after.keys())
+        if removed or added or changed:
+            ok = False
+            print(f"table={t.name} removed={removed} added={added} changed={changed}")
+    print(f"tables={len(SPECS)} result={'PASS' if ok else 'FAIL'}")
+    return 0 if ok else 1
+
+
 def cmd_export(args) -> int:
     repo = Path(args.schema_repo).resolve()
     schema_sha = check_schema_hash(repo)
-    psql = _resolve_psql(args.psql)
-    env = _child_env(args.dsn_env)
     out = assert_outside_repo(Path(args.out), repo)
     if out.exists() or out.is_symlink():
         raise TransferError(f"export output already exists: {args.out}")
     parent = out.parent
     if not parent.is_dir():
         raise TransferError(f"export parent directory does not exist: {parent}")
-    validate_catalog(run_psql_catalog(psql, env))
-    rows_by_table, canonical = run_psql_export(psql, env, build_export_script())
+    rows_by_table, canonical = read_source_snapshot(args)
     total = sum(len(v) for v in rows_by_table.values())
     if total == 0:
         raise TransferError("export produced no rows in any table; refusing (wrong database?)")
@@ -1525,10 +1549,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     pe = sub.add_parser("export", help="export all 25 finance tables from one PG snapshot to a private bundle")
     pe.add_argument("--out", required=True, help="new export directory outside the repository")
-    pe.add_argument("--schema-repo", default=".", help="repository containing lib/db/schema.ts (default: .)")
-    pe.add_argument("--psql", default=None, help="path to psql (default: PATH)")
-    pe.add_argument("--dsn-env", default=None, help="name of an env var holding the PG connection string")
     pe.set_defaults(func=cmd_export)
+
+    ps = sub.add_parser("verify-source", help="compare a fresh read-only PG snapshot to the export before cutover")
+    ps.add_argument("--export-dir", required=True)
+    ps.set_defaults(func=cmd_verify_source)
+    for source in (pe, ps):
+        source.add_argument("--schema-repo", default=".", help="repository containing lib/db/schema.ts (default: .)")
+        source.add_argument("--psql", default=None, help="path to psql (default: PATH)")
+        source.add_argument("--dsn-env", default=None, help="name of an env var holding the PG connection string")
 
     pc = sub.add_parser("check-schema", help="verify lib/db/schema.ts at the pinned legacy revision matches the frozen spec")
     pc.add_argument("--schema-repo", default=".")

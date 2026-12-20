@@ -3,7 +3,7 @@
 `scripts/finance-transfer.py` moves the finance data out of PostgreSQL into
 a private offline bundle, generates a D1 SQL import + rollback pair, and
 canonically verifies actual target rows against the bundle. It is a
-one-time cutover tool, not a sync. Only `export` connects to PostgreSQL.
+one-time cutover tool, not a sync. Only `export` and `verify-source` connect to PostgreSQL.
 The tool never reads `.env` files, connects to Cloudflare or deploys.
 Use the separate Wrangler steps below for D1. The site's `FINANCE_DB`
 placeholder deliberately blocks live deployment until verification.
@@ -163,6 +163,12 @@ escalate instead (a bound-parameter path would be needed).
 
 ### 4. Fresh target + import (live)
 
+Run the direct Wrangler commands in steps 4–5 in a private shell with
+the D1 credential in `CLOUDFLARE_API_TOKEN`. For the Worker deploy in
+step 7 use the Workers/R2 credential as `CLOUDFLARE_API_TOKEN` and the
+separate D1 credential as `CLOUDFLARE_D1_API_TOKEN`. Neither is an
+application secret.
+
 1. Create a new, private D1 `personal-website-finance` in the correct
    account. Record its ID independently. Never reuse the OpenNext tag
    database. Keep the live Worker disconnected.
@@ -228,9 +234,21 @@ investigation and use a new one.
 
 ### 7. Cutover
 
-Only after verification, replace the local `FINANCE_DB` placeholder in
-`wrangler.jsonc` with the verified ID. Preserve session, encryption,
-cron and usage keys. Run checks and a dry run, deploy, and verify access
+Only after target verification, replace the local `FINANCE_DB` placeholder
+in `wrangler.jsonc` with the verified ID. Preserve session, encryption,
+cron and usage keys. Run checks and a dry run. While writers remain
+frozen, re-read the production source immediately before deployment:
+
+```sh
+python3 scripts/finance-transfer.py verify-source \
+  --export-dir "$private/export-1" --dsn-env FINANCE_PG_DSN
+```
+
+Require `tables=25 result=PASS`. This catches late writes, including
+changes within a millisecond, without saving a second export. If the
+read fails or anything changed, stop. Re-establish the freeze and repeat
+the export, import and verification with a fresh target before deploying.
+Keep the freeze in place during the switch. Deploy and verify access
 control, authenticated finance pages, balances, exports, cron and R2
 usage. Remove obsolete PostgreSQL runtime secrets after the checks pass.
 Keep the private bundle and frozen source for recovery.
@@ -253,6 +271,7 @@ an unconditional rollback would lose new records.
 | Manifest hash/count/archive mismatch, duplicate PK, FK violation in bundle | Abort at load — the bundle was altered or the source violated its own FKs. |
 | Target table nonempty (even with disjoint PKs) | The import's guard aborts atomically; the target is left intact. |
 | Target missing/extra/corrupt/typoed-type rows | `verify` exits 1 with per-table counts. |
+| Source changed after export | `verify-source` exits 1 with added, removed and changed counts by table. |
 
 Known limits: dates/timestamps must be years 0001–9999; the export is
 one frozen snapshot (no incremental catch-up); JSONB key order is

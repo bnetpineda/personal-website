@@ -54,6 +54,11 @@ const REQUIRED_LIVE_KEYS = [
 
 const NON_SECRET_KEYS = new Set(["AI_CATEGORIZE_MODEL", "NEXTJS_ENV"]);
 
+// The move and deployment are operator tasks. None of their credentials belong to the site.
+function operatorOnly(key: string): boolean {
+  return /^(?:(?:PROD_)?DATABASE_URL(?:_UNPOOLED)?|FINANCE_PG_DSN|CLOUDFLARE_(?:D1_)?API_TOKEN)$/.test(key);
+}
+
 function isNonSecretKey(key: string): boolean {
   return NON_SECRET_KEYS.has(key) || key.startsWith("NEXT_PUBLIC_");
 }
@@ -160,8 +165,9 @@ function secretEntries(live: Record<string, string>): Array<[string, string]> {
     ...Object.entries(local),
     ...Object.entries(live),
   ];
-  const token = process.env.CLOUDFLARE_API_TOKEN;
-  if (token) entries.push(["CLOUDFLARE_API_TOKEN", token]);
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value && operatorOnly(key)) entries.push([key, value]);
+  }
   return entries;
 }
 
@@ -259,9 +265,7 @@ export function cacheEntries(cacheDir: string): CacheEntry[] {
 
 /** Serialize the live values as one JSON object, leaving empty values out. */
 export function buildSecretsJson(live: Record<string, string>): string {
-  const entries = Object.entries(live).filter(([key, value]) =>
-    value !== "" && !/^(PROD_)?DATABASE_URL(_UNPOOLED)?$/.test(key)
-  );
+  const entries = Object.entries(live).filter(([key, value]) => value !== "" && !operatorOnly(key));
   return JSON.stringify(Object.fromEntries(entries));
 }
 
@@ -271,14 +275,19 @@ export function isDryRun(args: string[]): boolean {
 }
 
 /**
- * The environment for `wrangler deploy`. In an OpenNext project wrangler hands a deploy to
+ * Allow a separate D1 credential for the tag-table check. In an OpenNext project wrangler hands a deploy to
  * `opennextjs-cloudflare deploy` unless OPEN_NEXT_DEPLOY is set. That command would upload the
  * page cache again its own way, which fails on Windows; this script has already done that work.
  */
 export function wranglerDeployEnv(
   env: Record<string, string | undefined>,
+  operation: "deploy" | "d1" | "r2" = "deploy",
 ): Record<string, string | undefined> {
-  return { ...env, OPEN_NEXT_DEPLOY: "true" };
+  const child = applicationEnv(env);
+  const token = (operation === "d1" && env.CLOUDFLARE_D1_API_TOKEN) || env.CLOUDFLARE_API_TOKEN;
+  if (token) child.CLOUDFLARE_API_TOKEN = token;
+  if (operation === "deploy") child.OPEN_NEXT_DEPLOY = "true";
+  return child;
 }
 
 function findNode(): string {
@@ -323,14 +332,8 @@ function liveEnvPath(): string {
   return process.env.LIVE_ENV_FILE ?? path.join(process.cwd(), ".env.live");
 }
 
-/** Do not pass credentials from the previous storage backend into a new build. */
-function liveBuildEnv(live: Record<string, string>): Record<string, string | undefined> {
-  const env: Record<string, string | undefined> = { ...process.env };
-  for (const [key, value] of Object.entries(live)) env[key] = value;
-  for (const key of Object.keys(env)) {
-    if (/^(PROD_)?DATABASE_URL(_UNPOOLED)?$/.test(key)) delete env[key];
-  }
-  return env;
+function applicationEnv(env: Record<string, string | undefined>): Record<string, string | undefined> {
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !operatorOnly(key)));
 }
 
 /** The live file's values for a live build. Stops when a required secret is too short to use. */
@@ -371,7 +374,7 @@ function ensureD1(node: string, localDb: boolean): void {
     "--yes",
     "--command",
     D1_TABLE,
-  ]);
+  ], { env: localDb ? applicationEnv(process.env) : wranglerDeployEnv(process.env, "d1") });
 }
 
 /** Run one `wrangler r2 object put`. Returns null when it worked, otherwise the last lines wrangler printed. */
@@ -383,7 +386,7 @@ async function putObject(
 ): Promise<string | null> {
   const proc = Bun.spawn(
     [node, WRANGLER, "r2", "object", "put", target, flag, "--content-type", "application/json", "--file", file],
-    { stdout: "pipe", stderr: "pipe", env: process.env, cwd: process.cwd() },
+    { stdout: "pipe", stderr: "pipe", env: flag === "--local" ? applicationEnv(process.env) : wranglerDeployEnv(process.env, "r2"), cwd: process.cwd() },
   );
   const [out, err, code] = await Promise.all([
     new Response(proc.stdout).text(),
@@ -424,13 +427,13 @@ async function uploadCache(node: string, remote: boolean): Promise<void> {
 
 async function buildCommand(node: string, args: string[]): Promise<void> {
   const live = readLiveEnv();
-  run(node, [OPENNEXT_CLI, "build", ...args], { env: liveBuildEnv(live) });
+  run(node, [OPENNEXT_CLI, "build", ...args], { env: applicationEnv({ ...process.env, ...live }) });
   scrubAndScan(live);
 }
 
 async function previewCommand(node: string, args: string[]): Promise<void> {
   const live = readEnvFile(liveEnvPath());
-  run(node, [OPENNEXT_CLI, "build"]);
+  run(node, [OPENNEXT_CLI, "build"], { env: applicationEnv(process.env) });
   scrubAndScan(live);
   ensureD1(node, true);
   await uploadCache(node, false);
@@ -444,7 +447,7 @@ async function previewCommand(node: string, args: string[]): Promise<void> {
     "--env-file",
     path.join(process.cwd(), ".env.local"),
     ...args,
-  ]);
+  ], { env: applicationEnv(process.env) });
 }
 
 async function deployCommand(node: string, args: string[]): Promise<void> {
@@ -460,7 +463,7 @@ async function deployCommand(node: string, args: string[]): Promise<void> {
     }
   }
   const live = readLiveEnv();
-  run(node, [OPENNEXT_CLI, "build"], { env: liveBuildEnv(live) });
+  run(node, [OPENNEXT_CLI, "build"], { env: applicationEnv({ ...process.env, ...live }) });
   scrubAndScan(live);
 
   const env = wranglerDeployEnv(process.env);

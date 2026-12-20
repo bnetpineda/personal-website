@@ -249,6 +249,9 @@ test("buildSecretsJson omits previous database credentials and preserves other s
     DATABASE_URL: "postgresql://u:p$w@h/db",
     PROD_DATABASE_URL_UNPOOLED: "old-direct",
     DATABASE_URL_UNPOOLED: "old-development",
+    FINANCE_PG_DSN: "transfer-only",
+    CLOUDFLARE_D1_API_TOKEN: "d1-only",
+    CLOUDFLARE_API_TOKEN: "deploy-only",
     EMPTY: "",
     QUOTED: 'he said "hi" = done',
     DOLLAR: "$100 $200",
@@ -258,6 +261,9 @@ test("buildSecretsJson omits previous database credentials and preserves other s
   expect(parsed.DATABASE_URL).toBeUndefined();
   expect(parsed.PROD_DATABASE_URL_UNPOOLED).toBeUndefined();
   expect(parsed.DATABASE_URL_UNPOOLED).toBeUndefined();
+  expect(parsed.FINANCE_PG_DSN).toBeUndefined();
+  expect(parsed.CLOUDFLARE_D1_API_TOKEN).toBeUndefined();
+  expect(parsed.CLOUDFLARE_API_TOKEN).toBeUndefined();
   expect(parsed.QUOTED).toBe('he said "hi" = done');
   expect(parsed.DOLLAR).toBe("$100 $200");
 });
@@ -267,6 +273,14 @@ test("wranglerDeployEnv keeps wrangler from handing the deploy to the OpenNext C
   expect(env.OPEN_NEXT_DEPLOY).toBe("true");
   expect(env.PATH).toBe("/bin");
   expect(env.CLOUDFLARE_ACCOUNT_ID).toBe("abc");
+});
+
+test("a dedicated D1 token is used only by the tag-table check, with a single-token fallback", () => {
+  const env = { CLOUDFLARE_D1_API_TOKEN: "d1-only", CLOUDFLARE_API_TOKEN: "deploy", FINANCE_PG_DSN: "source" };
+  expect(wranglerDeployEnv(env, "d1")).toEqual({ CLOUDFLARE_API_TOKEN: "d1-only" });
+  expect(wranglerDeployEnv(env, "r2")).toEqual({ CLOUDFLARE_API_TOKEN: "deploy" });
+  expect(wranglerDeployEnv(env)).toEqual({ CLOUDFLARE_API_TOKEN: "deploy", OPEN_NEXT_DEPLOY: "true" });
+  expect(wranglerDeployEnv({ CLOUDFLARE_API_TOKEN: "shared" }, "d1").CLOUDFLARE_API_TOKEN).toBe("shared");
 });
 
 test("isDryRun detects --dry-run", () => {
