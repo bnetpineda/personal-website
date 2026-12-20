@@ -1,68 +1,50 @@
 import "server-only";
-import { desc, eq } from "drizzle-orm";
-import { getDb } from "@/lib/db";
-import { aiUsageSnapshots } from "@/lib/db/schema";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { aiUsageSnapshotSchema } from "./schema";
 import type { AiUsagePayload, AiUsageSnapshot } from "./types";
 
 export const AI_USAGE_CACHE_TAG = "ai-usage";
 export const DEFAULT_USAGE_MACHINE_ID = "zephyrus-g14";
 
-/**
- * Reads the latest synced AI usage snapshot for the public landing page.
- * Returns null if the database is not configured (e.g. during static builds) or no snapshot exists yet.
- */
-export async function getAiUsageSnapshot(machineId = DEFAULT_USAGE_MACHINE_ID): Promise<AiUsagePayload | null> {
-  if (!process.env.DATABASE_URL?.trim()) return null;
-  try {
-    const db = getDb();
-    const [row] = await db
-      .select()
-      .from(aiUsageSnapshots)
-      .where(eq(aiUsageSnapshots.machineId, machineId))
-      .limit(1);
-    if (row) {
-      return {
-        snapshot: row.snapshot,
-        updatedAt: row.updatedAt.toISOString(),
-      };
-    }
-    // Fallback to the most recently updated machine if the default id isn't present yet.
-    const [latest] = await db
-      .select()
-      .from(aiUsageSnapshots)
-      .orderBy(desc(aiUsageSnapshots.updatedAt))
-      .limit(1);
-    if (!latest) return null;
-    return {
-      snapshot: latest.snapshot,
-      updatedAt: latest.updatedAt.toISOString(),
+// Use only the subset of R2 needed here; Worker globals are not part of the Next.js type environment.
+declare global {
+  interface CloudflareEnv {
+    AI_USAGE: {
+      get(key: string): Promise<{ json(): Promise<unknown> } | null>;
+      put(key: string, value: string): Promise<unknown>;
     };
-  } catch (error) {
-    console.error("[ai-usage] failed to read snapshot:", error);
+  }
+}
+
+async function bucket() {
+  const { env } = await getCloudflareContext({ async: true });
+  return env.AI_USAGE;
+}
+
+const keyFor = (machineId: string) => `machines/${machineId}.json`;
+const fallbackKey = "latest-other.json";
+
+/** A build or a fresh bucket can render the page before the first sync. */
+export async function getAiUsageSnapshot(machineId = DEFAULT_USAGE_MACHINE_ID): Promise<AiUsagePayload | null> {
+  try {
+    const storage = await bucket();
+    const object = (await storage.get(keyFor(machineId))) ?? (await storage.get(fallbackKey));
+    if (!object) return null;
+    const { snapshot, updatedAt } = (await object.json()) as AiUsagePayload;
+    if (typeof updatedAt !== "string" || !Number.isFinite(Date.parse(updatedAt))) return null;
+    return { snapshot: aiUsageSnapshotSchema.parse(snapshot), updatedAt };
+  } catch {
+    console.error("[ai-usage] snapshot unavailable");
     return null;
   }
 }
 
 export async function upsertAiUsageSnapshot(snapshot: AiUsageSnapshot): Promise<{ updatedAt: Date }> {
-  const db = getDb();
-  const now = new Date();
-  await db
-    .insert(aiUsageSnapshots)
-    .values({
-      machineId: snapshot.machineId,
-      machineLabel: snapshot.machineLabel,
-      timezone: snapshot.timezone,
-      snapshot,
-      updatedAt: now,
-    })
-    .onConflictDoUpdate({
-      target: aiUsageSnapshots.machineId,
-      set: {
-        machineLabel: snapshot.machineLabel,
-        timezone: snapshot.timezone,
-        snapshot,
-        updatedAt: now,
-      },
-    });
-  return { updatedAt: now };
+  const storage = await bucket();
+  const updatedAt = new Date();
+  const payload = JSON.stringify({ snapshot, updatedAt: updatedAt.toISOString() });
+  await storage.put(keyFor(snapshot.machineId), payload);
+  // Prefer the G14 whenever present, but retain the previous fallback for alternate collectors.
+  if (snapshot.machineId !== DEFAULT_USAGE_MACHINE_ID) await storage.put(fallbackKey, payload);
+  return { updatedAt };
 }

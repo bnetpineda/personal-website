@@ -24,13 +24,14 @@ bun run lint
 
 Locally, settings live in `.env.local`. On the live site they are secrets on the Cloudflare Worker. The names are in `.env.example`: `DATABASE_URL`, `ADMIN_PASSWORD_HASH`, `ADMIN_SESSION_SECRET`, `CREDENTIALS_SECRET` (optional), `CRON_SECRET`, `USAGE_SYNC_SECRET`, `COINGECKO_API_KEY`, `AI_GATEWAY_API_KEY`, `AI_CATEGORIZE_MODEL`, `AI_SUMMARY_MODEL`.
 
-Keep the production values in `.env.live` on your computer. Git ignores that file. `bun run deploy` uploads every value in it as a Worker secret, so changing a live setting is an edit to `.env.live` and one more deploy. The deploy also builds with that file's `DATABASE_URL`, so the home page is prerendered with the real AI-usage numbers, and it removes every secret from the build output before uploading.
+Keep the production values in `.env.live` on your computer. Git ignores that file. `bun run deploy` uploads every value in it as a Worker secret, so changing a live setting is an edit to `.env.live` and one more deploy. The deploy strips secrets from build output before uploading.
 
 ## Cloudflare Workers
 
 The site is one Worker named `personal-website`, built by OpenNext. Static files are served by Cloudflare's asset handling; everything else runs in the Worker. The Cloudflare resources already exist:
 
 - R2 bucket `personal-website-opennext-cache` for the page cache.
+- Private R2 bucket `personal-website-usage` (`AI_USAGE`), separate from the page cache. The G14 posts validated aggregates to `/api/usage/sync` every five minutes. The homepage and `/api/usage` read them without connecting to the finance database. A fresh deploy can prerender without usage; a successful sync invalidates the page. To test locally, set `USAGE_SYNC_URL=http://127.0.0.1:8791/api/usage/sync` against `bun run preview`. Never point local tests at the production bucket.
 - D1 database `personal-website-opennext-tags` for revalidation tags.
 - A Durable Object queue for time-based revalidation.
 
@@ -59,7 +60,7 @@ Cloudflare does not enforce `export const maxDuration`. A request may keep runni
 
 ### Deploy and domain
 
-A push to `master` deploys through GitHub Actions (`.github/workflows/deploy.yml`) once the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` exist. A third secret, `DATABASE_URL`, is optional: without it the home page is built without the AI-usage numbers and picks them up at its first refresh, a few minutes after the deploy. Production migrations are still run by hand before pushing a schema change:
+A push to `master` deploys through GitHub Actions (`.github/workflows/deploy.yml`) once the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` exist. Production migrations are still run by hand before pushing a schema change:
 
 ```sh
 bun run db:migrate:prod

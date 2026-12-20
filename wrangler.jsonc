@@ -37,7 +37,8 @@
     }
   ],
   "r2_buckets": [
-    { "binding": "NEXT_INC_CACHE_R2_BUCKET", "bucket_name": "personal-website-opennext-cache" }
+    { "binding": "NEXT_INC_CACHE_R2_BUCKET", "bucket_name": "personal-website-opennext-cache" },
+    { "binding": "AI_USAGE", "bucket_name": "personal-website-usage" }
   ],
   "d1_databases": [
     {

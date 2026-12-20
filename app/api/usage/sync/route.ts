@@ -57,7 +57,15 @@ export async function POST(request: Request) {
     );
   }
 
-  const { updatedAt } = await upsertAiUsageSnapshot(parsed.data);
+  let updatedAt: Date;
+  try {
+    ({ updatedAt } = await upsertAiUsageSnapshot(parsed.data));
+  } catch {
+    return Response.json(
+      { error: "Usage storage unavailable" },
+      { status: 503, headers: { "Cache-Control": "private, no-store", "Retry-After": "300" } }
+    );
+  }
   revalidateTag(AI_USAGE_CACHE_TAG, "max");
   revalidatePath("/");
 

@@ -4,7 +4,6 @@
  *
  * Modes:
  *   bun scripts/sync-ai-usage.ts --dry-run   # Print computed summary without writing
- *   bun scripts/sync-ai-usage.ts --db        # Upsert directly into DATABASE_URL (local dev)
  *   bun scripts/sync-ai-usage.ts             # POST to $USAGE_SYNC_URL with $USAGE_SYNC_SECRET
  *
  * Zero prompts, file paths, or session text ever leave the machine.
@@ -14,9 +13,6 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { loadEnvConfig } from "@next/env";
-import { neon } from "@neondatabase/serverless";
-import { drizzle } from "drizzle-orm/neon-http";
-import * as schema from "../lib/db/schema";
 import {
   buildUsageSnapshot,
   type ModelRateMap,
@@ -30,8 +26,9 @@ loadEnvConfig(process.cwd());
 
 const args = new Set(process.argv.slice(2));
 const dryRun = args.has("--dry-run");
-const directDb = args.has("--db");
-const directProdDb = args.has("--prod-db");
+if ([...args].some((arg) => arg !== "--dry-run")) {
+  throw new Error("Only --dry-run is supported. Set USAGE_SYNC_URL to target a local Worker.");
+}
 
 const userdataDir = process.env.T3_USERDATA_DIR || join(homedir(), ".t3", "userdata");
 const backfillDir =
@@ -262,48 +259,11 @@ async function main() {
 
   if (dryRun) return;
 
-  if (directDb || directProdDb) {
-    const databaseUrl = directProdDb
-      ? process.env.PROD_DATABASE_URL_UNPOOLED?.trim()
-      : process.env.DATABASE_URL?.trim();
-    if (!databaseUrl) {
-      throw new Error(
-        directProdDb
-          ? "PROD_DATABASE_URL_UNPOOLED must be set for --prod-db mode."
-          : "DATABASE_URL must be set for --db mode."
-      );
-    }
-    const db = drizzle({ client: neon(databaseUrl), schema });
-    const now = new Date();
-    await db
-      .insert(schema.aiUsageSnapshots)
-      .values({
-        machineId: validated.machineId,
-        machineLabel: validated.machineLabel,
-        timezone: validated.timezone,
-        snapshot: validated,
-        updatedAt: now,
-      })
-      .onConflictDoUpdate({
-        target: schema.aiUsageSnapshots.machineId,
-        set: {
-          machineLabel: validated.machineLabel,
-          timezone: validated.timezone,
-          snapshot: validated,
-          updatedAt: now,
-        },
-      });
-    console.log(
-      `[usage-sync] upserted directly into ${directProdDb ? "PROD_DATABASE_URL_UNPOOLED" : "DATABASE_URL"} at ${now.toISOString()}`
-    );
-    return;
-  }
-
   const syncUrl = process.env.USAGE_SYNC_URL?.trim() || "https://www.bnetpineda.dev/api/usage/sync";
   const syncSecret = process.env.USAGE_SYNC_SECRET?.trim() || process.env.CRON_SECRET?.trim();
   if (!syncSecret) {
     throw new Error(
-      "Set USAGE_SYNC_SECRET (or CRON_SECRET), or pass --dry-run / --db / --prod-db."
+      "Set USAGE_SYNC_SECRET (or CRON_SECRET), or pass --dry-run."
     );
   }
 
@@ -317,12 +277,14 @@ async function main() {
   });
 
   if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`Sync failed (${res.status}): ${body.slice(0, 300)}`);
+    throw new Error(`Sync failed (${res.status})`);
   }
 
   const ack = (await res.json()) as { ok?: boolean; updatedAt?: string };
-  console.log(`[usage-sync] pushed to ${syncUrl} -> updatedAt=${ack.updatedAt ?? "ok"}`);
+  if (!ack.ok || !ack.updatedAt || !Number.isFinite(Date.parse(ack.updatedAt))) {
+    throw new Error("Sync did not confirm a persisted snapshot");
+  }
+  console.log(`[usage-sync] pushed -> updatedAt=${ack.updatedAt}`);
 }
 
 main().catch((err) => {
