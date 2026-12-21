@@ -1,5 +1,11 @@
 # Finance transfer: PostgreSQL → D1 (one-time, offline, fail-closed)
 
+**Completed December 21, 2026.** All 25 tables were verified against the
+dedicated D1 target before the switch. The instructions below describe the
+original transfer from `feat/cloudflare-finance` at `909849d`. The live
+configuration now contains the verified database ID. Do not run the import
+or rollback against a database that has accepted live writes.
+
 `scripts/finance-transfer.py` moves the finance data out of PostgreSQL into
 a private offline bundle, generates a D1 SQL import + rollback pair, and
 canonically verifies actual target rows against the bundle. It is a

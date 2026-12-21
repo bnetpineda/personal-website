@@ -39,7 +39,7 @@ The site is one Worker named `personal-website`, built by OpenNext. Static files
 - Separate D1 `personal-website-finance` (`FINANCE_DB`) for the 25 private tables. The `d1/` directory contains the current migrations. `drizzle/` only describes the old source. Never use the cache database as a finance target.
 - A Durable Object queue for time-based revalidation.
 
-For the first finance cutover, follow [the verified transfer procedure](docs/finance-transfer.md). The rehearsal ID is for local use only. Set the dedicated target's real ID only after comparing the full export with the imported records. Keep the session and credential encryption secrets stable.
+The [one-time finance transfer](docs/finance-transfer.md) was verified on December 21, 2026. D1 is the source of truth for finance. Keep the session and credential encryption secrets stable. Use D1 migrations for future schema changes; never replay the initial import against a live database.
 
 Video files (`.webm`, `.mp4`) are the one kind of static file the Worker answers itself. Cloudflare sends a whole file even when a browser asks for part of it, and Safari does not play a video sent that way, so `cloudflare/handlers.ts` sends the part that was asked for.
 

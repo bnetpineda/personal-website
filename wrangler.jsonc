@@ -44,8 +44,7 @@
     {
       "binding": "FINANCE_DB",
       "database_name": "personal-website-finance",
-      // Local rehearsal only. Replace with the verified target ID at cutover.
-      "database_id": "00000000-0000-0000-0000-000000000001",
+      "database_id": "bf7b037d-1059-4fb3-ad0e-2e1fcac62298",
       "migrations_dir": "d1"
     },
     {
