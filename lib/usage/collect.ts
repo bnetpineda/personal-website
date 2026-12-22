@@ -2,6 +2,8 @@ import {
   USAGE_PROVIDER_META,
   USAGE_PROVIDER_ORDER,
   type AiUsageSnapshot,
+  type MachineUsage,
+  type UsageBucket,
   type UsageDailyPoint,
   type UsageDayRow,
   type UsageModelRow,
@@ -67,41 +69,9 @@ export interface PricedRecord extends RawUsageRecord {
   processedTokens: number;
 }
 
-/**
- * Compact pre-priced historical bucket exported from another machine (e.g. a one-time backfill from
- * DESKTOP-4A7JM3L). Session indices are anonymized integers scoped to `(machineId, provider)`.
- */
-export type BackfillBucket = [
-  day: string,
-  provider: UsageProviderId,
-  model: string,
-  speed: "standard" | "fast",
-  sessionNums: number[],
-  uncachedInput: number,
-  cacheRead: number,
-  cacheWrite: number,
-  cacheWrite1h: number,
-  output: number,
-  inputCost: number,
-  cacheReadCost: number,
-  cacheWriteCost: number,
-  outputCost: number,
-  standardCost: number,
-  fastCost: number,
-  fastPremium: number,
-  cacheSavings: number,
-];
-
-export interface UsageBackfillFile {
-  version: 1;
-  machineId: string;
-  timezone: string;
-  generatedAt: string;
-  buckets: BackfillBucket[];
-}
-
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
+const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 
 export function lookupModelRate(rates: ModelRateMap, model: string): ModelRateEntry | null {
   if (!model) return null;
@@ -111,6 +81,10 @@ export function lookupModelRate(rates: ModelRateMap, model: string): ModelRateEn
     `openai/${model}`,
     `gemini/${model}`,
     `google/${model}`,
+    `deepseek/${model}`,
+    `meta/${model}`,
+    // OpenCode's own price, before the resellers the suffix search would find first.
+    `opencode_go/${model}`,
   ];
   for (const key of candidates) {
     if (rates[key]) return rates[key];
@@ -489,116 +463,130 @@ function summarizeWindow(
   };
 }
 
-export function buildUsageSnapshot(options: {
+interface CollectOptions {
   records: readonly RawUsageRecord[];
-  backfills?: readonly UsageBackfillFile[];
   rates: ModelRateMap;
   machineId: string;
   machineLabel: string;
   timezone: string;
   nowMs?: number;
-}): AiUsageSnapshot {
-  const nowMs = options.nowMs ?? Date.now();
-  const toDay = makeDayFormatter(options.timezone);
-  const today = toDay(nowMs);
+}
 
-  const seenDedup = new Set<string>();
-  const entries: AggregatableEntry[] = [];
+/** Prices one machine's records and adds them up per day, tool, model and speed. */
+export function bucketUsage(options: CollectOptions): MachineUsage {
+  const toDay = makeDayFormatter(options.timezone);
+  const seen = new Set<string>();
+  const rates = new Map<string, ModelRateEntry | null>();
+  const sessions = new Map<string, number>();
+  const groups = new Map<string, { bucket: UsageBucket; sessions: Set<number> }>();
+
   for (const raw of options.records) {
     if (raw.dedupKey) {
-      if (seenDedup.has(raw.dedupKey)) continue;
-      seenDedup.add(raw.dedupKey);
+      if (seen.has(raw.dedupKey)) continue;
+      seen.add(raw.dedupKey);
     }
-    const rate = lookupModelRate(options.rates, raw.model);
+    let rate = rates.get(raw.model);
+    if (rate === undefined) rates.set(raw.model, (rate = lookupModelRate(options.rates, raw.model)));
     const priced = priceRecord(raw, rate, toDay(raw.timestampMs));
-    entries.push({
-      day: priced.day,
-      provider: priced.provider,
-      model: priced.model,
-      sessionKeys: [`${options.machineId}:${priced.provider}:${priced.sessionId}`],
-      uncachedInput: priced.uncachedInput,
-      cacheRead: priced.cacheRead,
-      cacheWrite: priced.cacheWrite,
-      output: priced.output,
-      processedTokens: priced.processedTokens,
-      inputCost: priced.inputCost,
-      cacheReadCost: priced.cacheReadCost,
-      cacheWriteCost: priced.cacheWriteCost,
-      outputCost: priced.outputCost,
-      totalCost: priced.totalCost,
-      standardCost: priced.standardCost,
-      fastCost: priced.fastCost,
-      fastPremium: priced.fastPremium,
-      cacheSavings: priced.cacheSavings,
-    });
-  }
 
-  for (const bf of options.backfills ?? []) {
-    for (const b of bf.buckets) {
-      const [
-        day,
-        provider,
-        model,
-        ,
-        sessionNums,
-        uncachedInput,
-        cacheRead,
-        cacheWrite,
-        ,
-        output,
-        inputCost,
-        cacheReadCost,
-        cacheWriteCost,
-        outputCost,
-        standardCost,
-        fastCost,
-        fastPremium,
-        cacheSavings,
-      ] = b;
-      const totalCost = inputCost + cacheReadCost + cacheWriteCost + outputCost;
-      const processedTokens = uncachedInput + cacheRead + cacheWrite + output;
-      entries.push({
-        day,
-        provider,
-        model,
-        sessionKeys: sessionNums.map((n) => `bf:${bf.machineId}:${provider}:${n}`),
-        uncachedInput,
-        cacheRead,
-        cacheWrite,
-        output,
-        processedTokens,
-        inputCost,
-        cacheReadCost,
-        cacheWriteCost,
-        outputCost,
-        totalCost,
-        standardCost,
-        fastCost,
-        fastPremium,
-        cacheSavings,
-      });
+    const key = [priced.day, raw.provider, raw.model, raw.speed].join("|");
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        bucket: [priced.day, raw.provider, raw.model, raw.speed, [], 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        sessions: new Set(),
+      };
+      groups.set(key, group);
     }
+    const sessionKey = `${raw.provider}:${raw.sessionId}`;
+    let session = sessions.get(sessionKey);
+    if (session === undefined) sessions.set(sessionKey, (session = sessions.size));
+    group.sessions.add(session);
+
+    const { bucket } = group;
+    bucket[5] += priced.uncachedInput;
+    bucket[6] += priced.cacheRead;
+    bucket[7] += priced.cacheWrite;
+    bucket[8] += priced.cacheWrite1h;
+    bucket[9] += priced.output;
+    bucket[10] += priced.inputCost;
+    bucket[11] += priced.cacheReadCost;
+    bucket[12] += priced.cacheWriteCost;
+    bucket[13] += priced.outputCost;
+    bucket[14] += priced.standardCost;
+    bucket[15] += priced.fastCost;
+    bucket[16] += priced.fastPremium;
+    bucket[17] += priced.cacheSavings;
   }
 
-  const start7d = shiftIsoDay(today, -6);
+  const buckets = [...groups.values()].map(({ bucket, sessions: used }) => {
+    bucket[4] = [...used].sort((a, b) => a - b);
+    for (const i of [10, 11, 12, 13, 14, 15, 16, 17] as const) bucket[i] = round6(bucket[i]);
+    return bucket;
+  });
+  buckets.sort((a, b) => a[0].localeCompare(b[0]));
+
+  return {
+    version: 2,
+    machineId: options.machineId,
+    machineLabel: options.machineLabel,
+    timezone: options.timezone,
+    generatedAt: new Date(options.nowMs ?? Date.now()).toISOString(),
+    buckets,
+  };
+}
+
+/**
+ * Adds machines together. Windows end on the day of the newest sync, so a computer that has been off
+ * for a week keeps its all-time share and drops out of the last 7 days.
+ */
+export function combineUsage(machines: readonly [MachineUsage, ...MachineUsage[]]): AiUsageSnapshot {
+  const newest = machines.reduce((a, b) => (Date.parse(b.generatedAt) > Date.parse(a.generatedAt) ? b : a));
+  const today = makeDayFormatter(newest.timezone)(Date.parse(newest.generatedAt));
+
+  const entries = machines.flatMap(({ machineId, buckets }) =>
+    buckets.map((b): AggregatableEntry => {
+      const [
+        day, provider, model, , sessionNums,
+        uncachedInput, cacheRead, cacheWrite, , output,
+        inputCost, cacheReadCost, cacheWriteCost, outputCost,
+        standardCost, fastCost, fastPremium, cacheSavings,
+      ] = b;
+      return {
+        day, provider, model,
+        sessionKeys: sessionNums.map((n) => `${machineId}:${provider}:${n}`),
+        uncachedInput, cacheRead, cacheWrite, output,
+        processedTokens: uncachedInput + cacheRead + cacheWrite + output,
+        inputCost, cacheReadCost, cacheWriteCost, outputCost,
+        totalCost: inputCost + cacheReadCost + cacheWriteCost + outputCost,
+        standardCost, fastCost, fastPremium, cacheSavings,
+      };
+    })
+  );
+
   const start30d = shiftIsoDay(today, -29);
   let earliest = start30d;
   for (const r of entries) {
     if (r.day < earliest) earliest = r.day;
   }
-
   const windows: Record<UsageRangeKey, UsageWindowSummary> = {
-    "7d": summarizeWindow(entries, start7d, today),
+    "7d": summarizeWindow(entries, shiftIsoDay(today, -6), today),
     "30d": summarizeWindow(entries, start30d, today),
     all: summarizeWindow(entries, earliest, today),
   };
 
+  const single = machines.length === 1;
+  const labels = machines.map((m) => m.machineLabel).join(" + ");
   return {
     version: 1,
-    machineId: options.machineId,
-    machineLabel: options.machineLabel,
-    timezone: options.timezone,
-    generatedAt: new Date(nowMs).toISOString(),
+    machineId: single ? newest.machineId : "all-machines",
+    machineLabel: labels.length <= 64 ? labels : `${machines.length} computers`,
+    timezone: newest.timezone,
+    generatedAt: newest.generatedAt,
     windows,
   };
+}
+
+export function buildUsageSnapshot(options: CollectOptions): AiUsageSnapshot {
+  return combineUsage([bucketUsage(options)]);
 }

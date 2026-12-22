@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AiUsageSnapshot } from "./types";
+import type { AiUsageSnapshot, MachineUsage } from "./types";
 
 const nonNeg = z.number().finite().min(0);
 const nonNegInt = z.number().int().min(0);
@@ -77,12 +77,40 @@ const windowSummarySchema = z.object({
   days: z.array(dayRowSchema).max(400),
 });
 
-export const aiUsageSnapshotSchema: z.ZodType<AiUsageSnapshot> = z.object({
-  version: z.literal(1),
+const machineFields = {
   machineId: z.string().min(1).max(64).regex(/^[a-z0-9-]+$/),
   machineLabel: z.string().min(1).max(64),
-  timezone: z.string().min(1).max(64),
+  timezone: z.string().min(1).max(64).refine((timeZone) => {
+    try {
+      return Boolean(new Intl.DateTimeFormat("en", { timeZone }));
+    } catch {
+      return false;
+    }
+  }, "Unknown time zone"),
   generatedAt: z.string().datetime(),
+};
+
+const bucketSchema = z.tuple([
+  isoDate,
+  providerId,
+  z.string().min(1).max(120),
+  z.enum(["standard", "fast"]),
+  z.array(nonNegInt),
+  // Tokens: uncached input, cache read, cache write, of which 1 hour, output.
+  nonNegInt, nonNegInt, nonNegInt, nonNegInt, nonNegInt,
+  // Costs: input, cache read, cache write, output, standard, fast, fast premium, cache savings.
+  nonNeg, nonNeg, nonNeg, nonNeg, nonNeg, nonNeg, nonNeg, nonNeg,
+]);
+
+export const machineUsageSchema: z.ZodType<MachineUsage> = z.object({
+  version: z.literal(2),
+  ...machineFields,
+  buckets: z.array(bucketSchema),
+});
+
+export const aiUsageSnapshotSchema: z.ZodType<AiUsageSnapshot> = z.object({
+  version: z.literal(1),
+  ...machineFields,
   windows: z.object({
     "7d": windowSummarySchema,
     "30d": windowSummarySchema,

@@ -81,6 +81,41 @@ export interface AiUsageSnapshot {
   windows: Record<UsageRangeKey, UsageWindowSummary>;
 }
 
+/**
+ * One day of one model in one tool, already priced. Session numbers are anonymous and only mean
+ * something within the same machine and provider.
+ */
+export type UsageBucket = [
+  day: string,
+  provider: UsageProviderId,
+  model: string,
+  speed: "standard" | "fast",
+  sessionNums: number[],
+  uncachedInput: number,
+  cacheRead: number,
+  cacheWrite: number,
+  cacheWrite1h: number,
+  output: number,
+  inputCost: number,
+  cacheReadCost: number,
+  cacheWriteCost: number,
+  outputCost: number,
+  standardCost: number,
+  fastCost: number,
+  fastPremium: number,
+  cacheSavings: number,
+];
+
+/** Everything one computer has used. The site adds the computers together. */
+export interface MachineUsage {
+  version: 2;
+  machineId: string;
+  machineLabel: string;
+  timezone: string;
+  generatedAt: string; // ISO-8601 UTC timestamp
+  buckets: UsageBucket[];
+}
+
 export interface AiUsagePayload {
   snapshot: AiUsageSnapshot;
   updatedAt: string;

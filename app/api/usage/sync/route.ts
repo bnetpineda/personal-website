@@ -1,10 +1,10 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { revalidatePath, revalidateTag } from "next/cache";
 import { env } from "@/lib/env";
-import { aiUsageSnapshotSchema } from "@/lib/usage/schema";
-import { AI_USAGE_CACHE_TAG, upsertAiUsageSnapshot } from "@/lib/usage/store";
+import { aiUsageSnapshotSchema, machineUsageSchema } from "@/lib/usage/schema";
+import { AI_USAGE_CACHE_TAG, saveMachineUsage, upsertAiUsageSnapshot } from "@/lib/usage/store";
 
-const MAX_BODY_BYTES = 256 * 1024; // 256 KB ceiling for aggregated summaries
+const MAX_BODY_BYTES = 2 * 1024 * 1024; // Daily totals grow by about 1 KB per day of use
 
 function authorized(request: Request): boolean {
   const secret = env.usageSyncSecret() ?? env.cronSecret();
@@ -49,17 +49,27 @@ export async function POST(request: Request) {
     return Response.json({ error: "Malformed JSON" }, { status: 400 });
   }
 
-  const parsed = aiUsageSnapshotSchema.safeParse(json);
-  if (!parsed.success) {
-    return Response.json(
-      { error: "Invalid snapshot payload", issues: parsed.error.issues.slice(0, 5) },
-      { status: 400 }
-    );
+  const invalid = (issues: unknown[]) =>
+    Response.json({ error: "Invalid usage payload", issues: issues.slice(0, 5) }, { status: 400 });
+
+  let save: () => Promise<{ updatedAt: Date }>;
+  let machineId: string;
+  if ((json as { version?: unknown } | null)?.version === 2) {
+    const parsed = machineUsageSchema.safeParse(json);
+    if (!parsed.success) return invalid(parsed.error.issues);
+    ({ machineId } = parsed.data);
+    save = () => saveMachineUsage(parsed.data);
+  } else {
+    // A computer still on the first collector keeps syncing until it is updated.
+    const parsed = aiUsageSnapshotSchema.safeParse(json);
+    if (!parsed.success) return invalid(parsed.error.issues);
+    ({ machineId } = parsed.data);
+    save = () => upsertAiUsageSnapshot(parsed.data);
   }
 
   let updatedAt: Date;
   try {
-    ({ updatedAt } = await upsertAiUsageSnapshot(parsed.data));
+    ({ updatedAt } = await save());
   } catch {
     return Response.json(
       { error: "Usage storage unavailable" },
@@ -72,7 +82,7 @@ export async function POST(request: Request) {
   return Response.json(
     {
       ok: true,
-      machineId: parsed.data.machineId,
+      machineId,
       updatedAt: updatedAt.toISOString(),
     },
     { status: 200, headers: { "Cache-Control": "private, no-store" } }

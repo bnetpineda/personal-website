@@ -263,7 +263,7 @@ export function AiUsageDashboard({ initial }: { initial: AiUsagePayload | null }
                   </PopoverTrigger>
                   <PopoverContent align="start" className="w-72">
                     <p className="text-xs leading-relaxed text-popover-foreground">
-                      Aggregated locally on {snapshot.machineLabel} from T3 Code session token logs using public API
+                      Aggregated locally on {snapshot.machineLabel} from each coding tool&apos;s own logs using public API
                       list rates. Only numeric totals are synced — never prompts, code, or file paths.
                     </p>
                   </PopoverContent>

@@ -29,12 +29,23 @@ Locally, settings live in `.env.local`. On the live site they are secrets on the
 
 Keep the production application values in `.env.live` on your computer. Git ignores that file. `bun run deploy` uploads nonempty application values as Worker secrets and strips secrets from build output before uploading. Keep deployment and transfer credentials outside the file.
 
+## AI usage
+
+`bun run usage:sync` adds up the tokens and API cost of Claude Code, Codex, OpenCode and Antigravity on the computer it runs on, from each tool's own logs, and sends daily totals to the site. No prompts, file names or replies are sent. Add `--dry-run` to see the totals without sending them.
+
+The first run reads every log and can take a few minutes; later runs read only what is new and take seconds. Every call is kept in `~/.local/share/personal-website-usage/ledger.sqlite`, because Claude Code deletes old transcripts. Do not delete that file: it is the only copy of older usage. Prices come from [LiteLLM's public list](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json), refreshed daily.
+
+To add a computer, clone this repository there, run `bun install`, put `USAGE_SYNC_SECRET` (or `CRON_SECRET`) in `.env.local`, run `bun run usage:sync` once, and then schedule it. The hostname names the computer; set `USAGE_MACHINE_ID` to keep the old name after renaming it.
+
+- Linux: a systemd user timer that runs `bun scripts/sync-ai-usage.ts` in the repository.
+- Windows: `scripts/usage/schedule.ps1` registers a hidden task that runs every five minutes.
+
 ## Cloudflare Workers
 
 The site is one Worker named `personal-website`, built by OpenNext. Static files are served by Cloudflare's asset handling; everything else runs in the Worker. The site uses:
 
 - R2 bucket `personal-website-opennext-cache` for the page cache.
-- Private R2 bucket `personal-website-usage` (`AI_USAGE`), separate from the page cache. The G14 posts validated aggregates to `/api/usage/sync` every five minutes. The homepage and `/api/usage` read them without connecting to the finance database. A fresh deploy can prerender without usage; a successful sync invalidates the page. To test locally, set `USAGE_SYNC_URL=http://127.0.0.1:8791/api/usage/sync` against `bun run preview`. Never point local tests at the production bucket.
+- Private R2 bucket `personal-website-usage` (`AI_USAGE`), separate from the page cache. Each computer posts its own daily totals to `/api/usage/sync` and the site adds them together (see [AI usage](#ai-usage)). The homepage and `/api/usage` read them without connecting to the finance database. A fresh deploy can prerender without usage; a successful sync invalidates the page. To test locally, set `USAGE_SYNC_URL=http://127.0.0.1:8791/api/usage/sync` against `bun run preview`. Never point local tests at the production bucket.
 - D1 database `personal-website-opennext-tags` for revalidation tags.
 - Separate D1 `personal-website-finance` (`FINANCE_DB`) for the 25 private tables. The `d1/` directory contains the current migrations. `drizzle/` only describes the old source. Never use the cache database as a finance target.
 - A Durable Object queue for time-based revalidation.
